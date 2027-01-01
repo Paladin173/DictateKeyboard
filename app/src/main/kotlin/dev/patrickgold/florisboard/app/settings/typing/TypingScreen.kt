@@ -212,7 +212,13 @@ fun TypingScreen() = FlorisScreen {
                 icon = Icons.Default.AutoFixHigh,
                 modifier = Modifier.settingsSearchAnchor("pref__correction__auto_sentence_grammar__label"),
                 title = stringRes(R.string.pref__correction__auto_sentence_grammar__label),
-                summary = stringRes(R.string.pref__correction__auto_sentence_grammar__summary),
+                summary = stringRes(
+                    if (modelInstalled) {
+                        R.string.pref__correction__auto_sentence_grammar__summary
+                    } else {
+                        R.string.pref__correction__auto_sentence_grammar__model_missing
+                    },
+                ),
                 enabledIf = { modelInstalled },
             )
             Preference(
@@ -237,7 +243,7 @@ fun TypingScreen() = FlorisScreen {
                         currentDownload != null && currentDownload.error == null ->
                             MindTypeModelManager.cancel()
                         modelInstalled -> setShowModelDeleteDialog(true)
-                        else -> MindTypeModelManager.download(context)
+                        else -> MindTypeModelManager.downloadAndEnable(context)
                     }
                 },
             )

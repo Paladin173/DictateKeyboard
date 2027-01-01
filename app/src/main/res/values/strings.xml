@@ -773,8 +773,9 @@
     <string name="pref__correction__title" comment="Preference group title">Corrections</string>
     <string name="pref__correction__auto_sentence_grammar__label" comment="Opt-in for automatic on-device English sentence correction">Correct sentences automatically</string>
     <string name="pref__correction__auto_sentence_grammar__summary" comment="Explains scope and privacy of the automatic grammar setting">After . ! or ?, check the completed English sentence on this device. Backspace undoes the last change. This is grammar correction, not a prompt model.</string>
+    <string name="pref__correction__auto_sentence_grammar__model_missing" comment="Explains why sentence correction is unavailable">The English correction model is missing. Tap the model below to download it and turn sentence correction on.</string>
     <string name="pref__correction__grammar_model__title" comment="Action to download or remove the on-device grammar model">English correction model (MindType v2.0)</string>
-    <string name="pref__correction__grammar_model__available" comment="Model has not been downloaded">Tap to download about 28 MB. Required before sentence correction can be enabled; typed text stays on this device.</string>
+    <string name="pref__correction__grammar_model__available" comment="Model has not been downloaded">Tap to download about 28 MB and turn on sentence correction. Typed text stays on this device.</string>
     <string name="pref__correction__grammar_model__installed" comment="Model is ready; tapping the row removes it">Installed on this device. Tap to remove.</string>
     <string name="pref__correction__grammar_model__downloading" comment="{percent} is the download percentage, 0–100; tap the row to cancel">Downloading… {percent}% (tap to cancel)</string>
     <string name="pref__correction__grammar_model__failed" comment="{error} is a non-sensitive download or integrity error">Download failed: {error}. Tap to retry.</string>
@@ -1396,7 +1397,8 @@
     <string name="backup_and_restore__restore__metadata">Selected backup archive</string>
     <string name="backup_and_restore__restore__metadata_warn_different_version">This backup archive was generated in another version than current, which is generally supported. Be aware though that minor issues can occur or some preferences may not get transferred properly due to feature differences.</string>
     <string name="backup_and_restore__restore__metadata_warn_different_vendor">This backup archive was generated in a third-party app, which is generally not supported. Data losses may occur, restore at your own risk!</string>
-    <string name="backup_and_restore__restore__metadata_note_no_credentials">This backup archive contains no API keys or passwords. Everything else is restored. Merging keeps the keys already on this device; erasing removes them — including a Dictate Cloud recovery code, which cannot be typed back in.</string>
+    <string name="backup_and_restore__restore__metadata_note_no_credentials">This backup archive contains no API keys or passwords. Merging keeps the keys already on this device; erasing removes them — including a Dictate Cloud recovery code, which cannot be typed back in.</string>
+    <string name="backup_and_restore__restore__metadata_note_grammar_model">The English sentence correction model is not included in backups. To use it, open Typing after restoring and download and enable the model under Corrections.</string>
     <string name="backup_and_restore__restore__encrypted">This backup archive is protected with a password. Enter it to see what the archive contains.</string>
     <string name="backup_and_restore__restore__unlock">Unlock</string>
     <string name="backup_and_restore__restore__wrong_password">Wrong password</string>
@@ -2075,7 +2077,7 @@
     <string name="dictate__voice_input_transcribing" comment="Status in the system voice-input popup while transcribing (issue #67)">Transcribing…</string>
     <string name="dictate__voice_input_stop" comment="Button in the system voice-input popup to stop recording and transcribe now (issue #67)">Done</string>
     <string name="dictate__voice_input_hint" comment="Subtle hint under the orb in the voice-input UI (issue #67)">Tap to send</string>
-    <string name="dictate__voice_ime_label" comment="Name of the Dictate voice input method shown in system keyboard settings (issue #67)">Dictate voice input</string>
+    <string name="dictate__voice_ime_label" comment="Name of the Dictate voice input method shown in system keyboard settings (issue #67)">Dictate Enhanced voice input</string>
     <string name="dictate__error_no_api_key" comment="Error when no API key is configured">No API key set – configure it in the Dictate settings.</string>
     <string name="dictate__error_no_rewording_model" comment="Error when a rewording is asked for but the rewording provider has no model chosen and no default of its own. %1$s is the provider's name, e.g. Mistral AI or Ollama.">Choose a rewording model for %1$s</string>
     <string name="dictate__error_transcription_failed" comment="Generic transcription failure">Transcription failed.</string>

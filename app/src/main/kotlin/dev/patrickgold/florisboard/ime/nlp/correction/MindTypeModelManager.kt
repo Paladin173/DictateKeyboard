@@ -11,6 +11,7 @@
 package dev.patrickgold.florisboard.ime.nlp.correction
 
 import android.content.Context
+import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +97,7 @@ internal object MindTypeModelManager {
         return files.all { File(dir, it.name).let { f -> f.isFile && f.length() == it.bytes } }
     }
 
-    fun download(context: Context) {
+    fun downloadAndEnable(context: Context) {
         val appContext = context.applicationContext
         synchronized(lock) {
             if (downloadJob?.isActive == true) return
@@ -104,6 +105,8 @@ internal object MindTypeModelManager {
             downloadJob = scope.launch {
                 try {
                     install(appContext)
+                    val prefs by FlorisPreferenceStore
+                    prefs.correction.autoSentenceGrammar.set(true)
                     _download.value = null
                 } catch (e: CancellationException) {
                     _download.value = null
