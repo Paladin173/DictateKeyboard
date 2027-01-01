@@ -224,6 +224,10 @@ cd DictateKeyboard
 
 The debug build installs next to the version from Google Play and leaves it alone.
 
+For a non-debuggable local test build named **Dictate Enhanced**, run `./gradlew :app:assembleEnhanced`.
+It uses the local debug signing key and a separate application ID, so it installs alongside Dictate
+with its own settings and models. It is not a Play Store release.
+
 ## Contributing
 
 Bug reports and ideas are welcome as [issues](https://github.com/DevEmperor/DictateKeyboard/issues), questions in the [discussions](https://github.com/DevEmperor/DictateKeyboard/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says what makes a report or a pull request easy to work with. Please report security problems [privately](https://github.com/DevEmperor/DictateKeyboard/security/advisories/new), as described in [SECURITY.md](SECURITY.md).
