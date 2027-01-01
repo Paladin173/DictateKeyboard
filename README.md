@@ -142,6 +142,7 @@
 **While you type**
 
 - [Text snippets, incognito mode and suggestions](https://github.com/DevEmperor/DictateKeyboard/wiki/Typing-and-suggestions) that learn your words and know your contacts’ names
+- Optional on-device English sentence correction (experimental): download the 28 MB MindType model under Typing › Corrections. It fixes grammar only; it does not run custom prompts, translate, or learn personal correction preferences. Text is not sent to a provider. Corrections are best-effort: ambiguous forms such as “its/it’s” and lowercase proper names may be left unchanged; Backspace undoes the latest correction.
 - [Scanning text from a photo](https://github.com/DevEmperor/DictateKeyboard/wiki/Utilities)
 - [One-handed, floating and split keyboard](https://github.com/DevEmperor/DictateKeyboard/wiki/Keyboard-size-and-layout), number row, height and key spacing
 - [Your own symbols](https://github.com/DevEmperor/DictateKeyboard/wiki/Keyboard-size-and-layout#custom-symbols) and [swipe gestures](https://github.com/DevEmperor/DictateKeyboard/wiki/Glide-typing-and-gestures)

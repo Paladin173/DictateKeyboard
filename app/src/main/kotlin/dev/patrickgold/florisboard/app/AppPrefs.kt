@@ -220,6 +220,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "correction__auto_correct_strength",
             default = AutoCorrectStrength.BALANCED,
         )
+        // Off by default: this runs a sentence model over typed text after terminal punctuation.
+        val autoSentenceGrammar = boolean(
+            key = "correction__auto_sentence_grammar",
+            default = false,
+        )
         val autoSpacePunctuation = boolean(
             key = "correction__auto_space_punctuation",
             default = false,

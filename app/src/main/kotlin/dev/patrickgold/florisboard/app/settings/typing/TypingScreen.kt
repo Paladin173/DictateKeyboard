@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.AppBlocking
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FormatClear
 import androidx.compose.material.icons.filled.KeyboardCapslock
 import androidx.compose.material.icons.filled.Language
@@ -34,9 +35,13 @@ import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import dev.patrickgold.florisboard.R
@@ -47,7 +52,10 @@ import dev.patrickgold.florisboard.app.enumDisplayEntriesOf
 import dev.patrickgold.florisboard.ime.keyboard.DoubleSpaceAction
 import dev.patrickgold.florisboard.ime.keyboard.IncognitoMode
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
+import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
+import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeSentenceCorrector
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
+import dev.patrickgold.florisboard.lib.compose.FlorisConfirmDeleteDialog
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.ui.ExperimentalJetPrefDatastoreUi
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
@@ -55,7 +63,11 @@ import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import org.florisboard.lib.android.AndroidVersion
+import org.florisboard.lib.android.showLongToast
 import org.florisboard.lib.compose.stringRes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalJetPrefDatastoreUi::class)
 @Composable
@@ -64,6 +76,15 @@ fun TypingScreen() = FlorisScreen {
     previewFieldVisible = true
 
     val navController = LocalNavController.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val downloadState by MindTypeModelManager.download.collectAsState()
+    val currentDownload = downloadState
+    val (modelRevision, setModelRevision) = remember { mutableStateOf(0) }
+    val modelInstalled = remember(downloadState, modelRevision) {
+        MindTypeModelManager.isInstalled(context)
+    }
+    val (showModelDeleteDialog, setShowModelDeleteDialog) = remember { mutableStateOf(false) }
 
     content {
         // First on this screen rather than last (issue #375): the personal dictionary and the words the
@@ -186,6 +207,40 @@ fun TypingScreen() = FlorisScreen {
                 title = stringRes(R.string.pref__correction__remember_caps_lock_state__label),
                 summary = stringRes(R.string.pref__correction__remember_caps_lock_state__summary),
             )
+            SwitchPreference(
+                prefs.correction.autoSentenceGrammar,
+                icon = Icons.Default.AutoFixHigh,
+                modifier = Modifier.settingsSearchAnchor("pref__correction__auto_sentence_grammar__label"),
+                title = stringRes(R.string.pref__correction__auto_sentence_grammar__label),
+                summary = stringRes(R.string.pref__correction__auto_sentence_grammar__summary),
+                enabledIf = { modelInstalled },
+            )
+            Preference(
+                icon = Icons.Default.Download,
+                modifier = Modifier.settingsSearchAnchor("pref__correction__grammar_model__title"),
+                title = stringRes(R.string.pref__correction__grammar_model__title),
+                summary = when {
+                    currentDownload?.error != null -> stringRes(
+                        R.string.pref__correction__grammar_model__failed,
+                        "error" to currentDownload.error,
+                    )
+                    currentDownload != null -> stringRes(
+                        R.string.pref__correction__grammar_model__downloading,
+                        "percent" to
+                            (currentDownload.downloaded * 100 / currentDownload.total).toInt(),
+                    )
+                    modelInstalled -> stringRes(R.string.pref__correction__grammar_model__installed)
+                    else -> stringRes(R.string.pref__correction__grammar_model__available)
+                },
+                onClick = {
+                    when {
+                        currentDownload != null && currentDownload.error == null ->
+                            MindTypeModelManager.cancel()
+                        modelInstalled -> setShowModelDeleteDialog(true)
+                        else -> MindTypeModelManager.download(context)
+                    }
+                },
+            )
             // Switch and choice in one row, the way the hinted number row and the feedback modes do it:
             // whether the shortcut runs and what it writes are one question, and splitting them left a
             // second row standing around saying nothing whenever the first was off (issue #333).
@@ -231,5 +286,26 @@ fun TypingScreen() = FlorisScreen {
             )
         }
 
+        if (showModelDeleteDialog) {
+            FlorisConfirmDeleteDialog(
+                onConfirm = {
+                    setShowModelDeleteDialog(false)
+                    scope.launch {
+                        prefs.correction.autoSentenceGrammar.set(false)
+                        val deleted = withContext(Dispatchers.IO) {
+                            MindTypeSentenceCorrector.release()
+                            MindTypeModelManager.delete(context)
+                        }
+                        if (deleted) {
+                            setModelRevision(modelRevision + 1)
+                        } else {
+                            context.showLongToast(R.string.pref__correction__grammar_model__delete_failed)
+                        }
+                    }
+                },
+                onDismiss = { setShowModelDeleteDialog(false) },
+                what = stringRes(R.string.pref__correction__grammar_model__what),
+            )
+        }
     }
 }

@@ -771,6 +771,15 @@
     <string name="pref__suggestion__api30_inline_suggestions_enabled__summary" comment="Preference summary">Show inline suggestions provided by autofill services</string>
     <string name="pref__suggestion__incognito_mode__label" comment="Label of Incognito mode preference in Typing">Incognito mode</string>
     <string name="pref__correction__title" comment="Preference group title">Corrections</string>
+    <string name="pref__correction__auto_sentence_grammar__label" comment="Opt-in for automatic on-device English sentence correction">Correct sentences automatically</string>
+    <string name="pref__correction__auto_sentence_grammar__summary" comment="Explains scope and privacy of the automatic grammar setting">After . ! or ?, check the completed English sentence on this device. Backspace undoes the last change. This is grammar correction, not a prompt model.</string>
+    <string name="pref__correction__grammar_model__title" comment="Action to download or remove the on-device grammar model">English correction model (MindType v2.0)</string>
+    <string name="pref__correction__grammar_model__available" comment="Model has not been downloaded">Tap to download about 28 MB. Required before sentence correction can be enabled; typed text stays on this device.</string>
+    <string name="pref__correction__grammar_model__installed" comment="Model is ready; tapping the row removes it">Installed on this device. Tap to remove.</string>
+    <string name="pref__correction__grammar_model__downloading" comment="{percent} is the download percentage, 0–100; tap the row to cancel">Downloading… {percent}% (tap to cancel)</string>
+    <string name="pref__correction__grammar_model__failed" comment="{error} is a non-sensitive download or integrity error">Download failed: {error}. Tap to retry.</string>
+    <string name="pref__correction__grammar_model__delete_failed" comment="Shown when the downloaded correction model could not be removed">Couldn’t remove the correction model.</string>
+    <string name="pref__correction__grammar_model__what" comment="Object named by the model removal confirmation">MindType v2.0 English correction model</string>
     <string name="pref__correction__auto_capitalization__label" comment="Preference title">Auto-capitalization</string>
     <string name="pref__correction__auto_capitalization__summary" comment="Preference summary">Capitalize words based on the current input context</string>
     <string name="pref__correction__auto_space_punctuation__label" comment="Preference title">Auto-space after punctuation</string>
