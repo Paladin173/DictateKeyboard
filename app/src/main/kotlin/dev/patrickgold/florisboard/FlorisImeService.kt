@@ -389,6 +389,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         flogInfo { "restarting=$restarting info=${info?.debugSummarize()}" }
         super.onStartInput(info, restarting)
+        keyboardManager.onSentenceCorrectionSessionChanged()
         if (info == null) return
         val editorInfo = FlorisEditorInfo.wrap(info)
         editorInstance.handleStartInput(editorInfo)
@@ -535,6 +536,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     override fun onFinishInput() {
         flogInfo { "(no args)" }
         super.onFinishInput()
+        keyboardManager.onSentenceCorrectionSessionChanged()
         editorInstance.handleFinishInput()
         NlpInlineAutofill.clearInlineSuggestions()
     }

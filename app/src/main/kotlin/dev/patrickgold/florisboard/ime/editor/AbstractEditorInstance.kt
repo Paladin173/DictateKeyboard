@@ -20,11 +20,14 @@ import android.content.Context
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.TextUtils
+import android.util.Log
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.ExtractedTextRequest
 import dev.patrickgold.florisboard.FlorisImeService
+import dev.patrickgold.florisboard.dictate.PromptEdit
 import dev.patrickgold.florisboard.ime.nlp.BreakIteratorGroup
 import dev.patrickgold.florisboard.ime.text.composing.Composer
 import dev.patrickgold.florisboard.keyboardManager
@@ -406,6 +409,80 @@ abstract class AbstractEditorInstance(context: Context) {
     }
 
     open fun commitText(text: String): Boolean = commitTextInternal(text)
+
+    fun preparePromptEdit(wholeField: Boolean, isTargetActive: () -> Boolean): PromptEdit? {
+        if (activeInfo.isRawInputEditor) return null
+        val info = activeInfo
+        val ic = currentInputConnection() ?: return null
+        return preparePromptConnectionEdit(
+            ic, wholeField,
+            isTargetActive = { activeInfo === info && isTargetActive() },
+            cachedSelection = { activeContent.selection },
+        ) { target, text ->
+            val cursor = target.start + text.length
+            val newText = target.text.replaceRange(target.start, target.end, text)
+            val newContent = runBlocking {
+                generateContent(
+                    info, EditorRange.cursor(target.offset + cursor),
+                    newText.substring(0, cursor).takeLast(NumCharsBeforeCursor),
+                    newText.substring(cursor).take(NumCharsAfterCursor), "",
+                )
+            }
+            runBlocking { expectedContentQueue.push(newContent) }
+            ic.setComposingRegion(newContent.composing)
+            _lastCommitPosition.handleCommit(newContent.selection)
+        }
+    }
+
+    fun cursorPositionFromEditor(): Int? {
+        val extracted = currentInputConnection()?.getExtractedText(ExtractedTextRequest(), 0) ?: return null
+        if (extracted.selectionStart < 0 || extracted.selectionStart != extracted.selectionEnd) return null
+        return extracted.startOffset + extracted.selectionEnd
+    }
+
+    fun replaceVerifiedTextBeforeCursor(
+        expectedTail: String,
+        replacement: String,
+        expectedCursor: Int,
+        expectedAfter: String,
+    ): Boolean {
+        if (activeInfo.isRawInputEditor || expectedTail.isEmpty()) return false
+        val ic = currentInputConnection() ?: return false
+        val content = activeContent
+        if (!content.selection.isCursorMode || content.selection.end != expectedCursor) return false
+        if (!content.textBeforeSelection.endsWith(expectedTail)) return false
+        if (cursorPositionFromEditor() != expectedCursor) return false
+        if (ic.getTextBeforeCursor(expectedTail.length, 0)?.toString() != expectedTail) return false
+        if (ic.getTextAfterCursor(512, 0)?.toString() != expectedAfter) return false
+        val newContent = runBlocking {
+            content.generateCopy(
+                selection = EditorRange.cursor(expectedCursor - expectedTail.length + replacement.length),
+                textBeforeSelection = content.textBeforeSelection.dropLast(expectedTail.length) + replacement,
+                selectedText = "",
+            )
+        }
+        ic.beginBatchEdit()
+        try {
+            if (!ic.finishComposingText() || !ic.deleteSurroundingText(expectedTail.length, 0)) {
+                Log.w("SentenceCorrection", "Editor refused to replace text")
+                return false
+            }
+            if (replacement.isNotEmpty() && !ic.commitText(replacement, 1)) {
+                if (!ic.commitText(expectedTail, 1)) {
+                    Log.e("SentenceCorrection", "Editor refused correction and restoration")
+                } else {
+                    Log.w("SentenceCorrection", "Editor refused correction; original text restored")
+                }
+                return false
+            }
+            runBlocking { expectedContentQueue.push(newContent) }
+            ic.setComposingRegion(newContent.composing)
+            _lastCommitPosition.handleCommit(newContent.selection)
+            return true
+        } finally {
+            ic.endBatchEdit()
+        }
+    }
 
     private fun commitTextInternal(text: String): Boolean {
         val ic = currentInputConnection() ?: return false

@@ -67,6 +67,7 @@ import dev.patrickgold.florisboard.ime.nlp.casedByShift
 import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
 import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeSentenceCorrector
 import dev.patrickgold.florisboard.ime.nlp.correction.completedSentenceBeforeCursor
+import dev.patrickgold.florisboard.ime.nlp.correction.textAppendedToSnapshot
 import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
 import dev.patrickgold.florisboard.ime.nlp.latin.TouchTrace
 import dev.patrickgold.florisboard.ime.nlp.latin.WordLearningGate
@@ -121,6 +122,7 @@ import org.florisboard.lib.kotlin.collectLatestIn
 /** How much of an expanded snippet must still stand before the cursor for the backspace undo (issue #283). */
 private const val TAIL_MATCH_LENGTH = 120
 private const val SENTENCE_GRAMMAR_CONTEXT_LENGTH = 512
+private const val SENTENCE_GRAMMAR_ADDED_TEXT_LIMIT = 128
 private val SENTENCE_GRAMMAR_TERMINATORS = setOf(".", "!", "?")
 
 /**
@@ -798,6 +800,11 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         sentenceCorrectionJob = null
     }
 
+    fun onSentenceCorrectionSessionChanged() {
+        cancelSentenceCorrection()
+        pendingSentenceCorrectionUndo = null
+    }
+
     /**
      * Checks the just-closed English sentence using the downloaded local tagger. The editor snapshot and
      * field identity are rechecked after inference so slow work can never overwrite later typing.
@@ -820,6 +827,8 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         if (editorInstance.activeContent.selection.isSelectionMode) return
 
         val contextText = editorInstance.textBeforeCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH) ?: return
+        val expectedAfter = editorInstance.textAfterCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH) ?: return
+        val expectedCursor = editorInstance.cursorPositionFromEditor() ?: return
         val completed = completedSentenceBeforeCursor(
             textBeforeCursor = contextText,
             startsAtFieldBeginning = contextText.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH,
@@ -830,7 +839,8 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val generation = sentenceCorrectionGeneration
         val subtype = subtypeManager.activeSubtype
         val expectedBefore = contextText
-        sentenceCorrectionJob = scope.launch {
+        val wordCorrection = pendingAutoCorrection
+        sentenceCorrectionJob = scope.launch(Dispatchers.Main.immediate) {
             try {
                 val personalWords = withContext(Dispatchers.IO) {
                     val dictionaries = DictionaryManager.default()
@@ -851,11 +861,21 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                 } ?: return@launch
                 if (corrected == completed.text) return@launch
                 if (generation != sentenceCorrectionGeneration || editorInstance.activeInfo !== info) return@launch
+                if (!prefs.correction.autoSentenceGrammar.get()) return@launch
                 if (activeState.isIncognitoMode || activeState.keyVariation != KeyVariation.NORMAL) return@launch
                 if (editorInstance.activeContent.selection.isSelectionMode) return@launch
-                if (editorInstance.textBeforeCursorFromEditor(expectedBefore.length) != expectedBefore) return@launch
+                if (editorInstance.textAfterCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH) != expectedAfter) return@launch
+                val currentBefore = editorInstance.textBeforeCursorFromEditor(
+                    expectedBefore.length + SENTENCE_GRAMMAR_ADDED_TEXT_LIMIT,
+                ) ?: return@launch
+                val appendedText = textAppendedToSnapshot(
+                    expectedBefore,
+                    currentBefore,
+                    wholeField = expectedBefore.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH,
+                ) ?: return@launch
+                if (appendedText.isNotEmpty() && expectedAfter.isNotEmpty()) return@launch
 
-                val originalSentence = pendingAutoCorrection?.let { correction ->
+                val originalSentence = wordCorrection?.let { correction ->
                     val correctedWordIndex = completed.text.lastIndexOf(correction.inserted)
                     if (correctedWordIndex < 0) completed.text else {
                         completed.text.replaceRange(
@@ -876,17 +896,28 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                     completed.start + completed.text.length,
                     originalSentence,
                 )
-                val replacementTail = replacementBefore.substring(completed.start)
-                if (editorInstance.replaceTextBeforeCursor(expectedBefore.length - completed.start, replacementTail)) {
-                    pendingSentenceCorrectionUndo = SentenceCorrectionUndo(
-                        inserted = replacementTail,
-                        original = originalBefore.substring(completed.start),
+                val replacementTail = replacementBefore.substring(completed.start) + appendedText
+                val originalTail = expectedBefore.substring(completed.start) + appendedText
+                if (editorInstance.replaceVerifiedTextBeforeCursor(
+                        originalTail,
+                        replacementTail,
+                        expectedCursor + appendedText.length,
+                        expectedAfter,
                     )
-                    pendingAutoCorrection = null
-                    lastWordCorrection = null
-                    pendingExpansion = null
-                    lastTypedWord = null
-                    TouchTrace.reset()
+                ) {
+                    pendingSentenceCorrectionUndo = if (appendedText.isBlank()) SentenceCorrectionUndo(
+                        inserted = replacementTail,
+                        original = originalBefore.substring(completed.start) + appendedText,
+                        after = expectedAfter,
+                        cursor = expectedCursor + appendedText.length - originalTail.length + replacementTail.length,
+                    ) else null
+                    if (appendedText.isBlank()) {
+                        pendingAutoCorrection = null
+                        lastWordCorrection = null
+                        pendingExpansion = null
+                        lastTypedWord = null
+                        TouchTrace.reset()
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -901,7 +932,15 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         pendingSentenceCorrectionUndo = null
         if (editorInstance.activeContent.selection.isSelectionMode) return false
         if (editorInstance.textBeforeCursorFromEditor(correction.inserted.length) != correction.inserted) return false
-        if (!editorInstance.replaceTextBeforeCursor(correction.inserted.length, correction.original)) return false
+        if (!editorInstance.replaceVerifiedTextBeforeCursor(
+                correction.inserted,
+                correction.original,
+                correction.cursor,
+                correction.after,
+            )
+        ) {
+            return false
+        }
         pendingAutoCorrection = null
         lastWordCorrection = null
         lastTypedWord = null
@@ -1167,7 +1206,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
 
     private var pendingAutoCorrection: AutoCorrection? = null
 
-    private data class SentenceCorrectionUndo(val inserted: String, val original: String)
+    private data class SentenceCorrectionUndo(val inserted: String, val original: String, val after: String, val cursor: Int)
 
     private var pendingSentenceCorrectionUndo: SentenceCorrectionUndo? = null
     private var sentenceCorrectionJob: Job? = null
@@ -1666,9 +1705,9 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                 val text = editorInstance.run { activeContent.getTextBeforeCursor(2) }
                 if (DoubleSpace.triggersOn(text, terminators)) {
                     editorInstance.deleteBackwards(OperationUnit.CHARACTERS)
-                    editorInstance.commitText(
-                        DoubleSpace.replacementFor(prefs.correction.doubleSpaceAction.get(), terminators),
-                    )
+                    val replacement = DoubleSpace.replacementFor(prefs.correction.doubleSpaceAction.get(), terminators)
+                    editorInstance.commitText(replacement)
+                    maybeCorrectCompletedSentence(replacement.trimEnd())
                     return
                 }
             }
@@ -2182,7 +2221,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
     }
 
     override fun onInputKeyUp(data: KeyData) = activeState.batchEdit {
-        cancelSentenceCorrection()
+        if (data.code < 0 && data.code != KeyCode.SHIFT) cancelSentenceCorrection()
         // Both undos last exactly one keystroke: anything but a plain backspace lets them go, and the
         // expansion and the correction re-arm themselves further down (issues #283, #295).
         if (data.code != KeyCode.DELETE) {
@@ -2193,6 +2232,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val windowController = FlorisImeService.windowControllerOrNull() ?: return@batchEdit
         // The keyboard's own fields (issue #424) — only one is ever open, and it takes the key first.
         if (handleFieldKey(data)) {
+            cancelSentenceCorrection()
             return@batchEdit
         }
         when (data.code) {

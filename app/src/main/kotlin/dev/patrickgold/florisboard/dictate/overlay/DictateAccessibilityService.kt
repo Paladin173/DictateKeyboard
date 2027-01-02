@@ -43,6 +43,8 @@ import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.dictate.DictateController
+import dev.patrickgold.florisboard.dictate.PromptEdit
+import dev.patrickgold.florisboard.dictate.PromptFieldState
 import dev.patrickgold.florisboard.dictate.field.LastInsertion
 import dev.patrickgold.florisboard.ime.editor.EditorRange
 import dev.patrickgold.florisboard.ime.editor.FieldReading
@@ -507,7 +509,12 @@ class DictateAccessibilityService : AccessibilityService() {
      * Falls back to appending at the end when the field reports no usable selection. Returns true when
      * the field accepted the change — some custom/legacy views do not support `ACTION_SET_TEXT`.
      */
-    private fun commitTextIntoFocused(text: String, verify: Boolean = true): Boolean {
+    private fun commitTextIntoFocused(
+        text: String,
+        verify: Boolean = true,
+        guard: ((AccessibilityNodeInfo?, FieldContent?) -> Boolean)? = null,
+        allowSetText: Boolean = true,
+    ): Boolean {
         if (text.isEmpty()) return true // silence: nothing to insert — a no-op is a success, not a failure.
 
         // The ceiling on everything this call may wait for. commitOutput runs on the main thread, so it
@@ -553,6 +560,7 @@ class DictateAccessibilityService : AccessibilityService() {
             // hand our own text back even when the app has already thrown that editor away (#310) — and
             // this reading is what decides below whether the field may be rebuilt at all (#314).
             val icContent = if (viaNodeOnly) null else readWholeFieldFromConnection()
+            if (guard != null && !guard(target, resolveFieldContent(target, icContent))) return false
 
             // 1. The keyboard-style path: commit through the input connection (no clipboard, no toast).
             //    Its API returns void, so "it did not throw" is all the call itself tells us — hence the
@@ -587,14 +595,19 @@ class DictateAccessibilityService : AccessibilityService() {
 
             // What is in the field and where the caret is, as far as it can be **proven**. Null means
             // *unknown*, never "empty" — keeping those two apart is the whole of issue #314.
-            val content = resolveFieldContent(target, icContent)
+            val content = resolveFieldContent(
+                target,
+                if (guard == null) icContent else if (viaNodeOnly) null else readWholeFieldFromConnection(),
+            )
+            if (guard != null && !guard(target, content)) return false
+            if (guard != null && content != null && readNodeText(target)?.let { it != content.text } == true) return false
             lastSource = content?.source ?: "unknown"
 
             // 2. Rebuild the field through the node — but only around content we can prove. This is the
             //    one mechanism that can invent text: it sends back the whole field, so anything it
             //    misread (WhatsApp's "Message" placeholder) is written in as if the user had said it.
             val setTextWriteAt = SystemClock.uptimeMillis()
-            if (target != null && content != null && setTextOnFocused(target, text, content)) {
+            if (allowSetText && target != null && content != null && setTextOnFocused(target, text, content)) {
                 // ACTION_SET_TEXT returning true means the action was accepted, not that the text stuck —
                 // the same void-return problem one level down, and the reason this path used to report
                 // success unconditionally.
@@ -613,6 +626,9 @@ class DictateAccessibilityService : AccessibilityService() {
             //    of an unproven rebuild instead of last. It costs a system clipboard notice, and that is
             //    the right trade: a notice beats a word the user never said.
             val pasteWriteAt = SystemClock.uptimeMillis()
+            if (guard != null && !guard(dictationTarget(), resolveFieldContent(target, if (viaNodeOnly) null else readWholeFieldFromConnection()))) {
+                return false
+            }
             if (target != null && pasteIntoFocused(target, text)) {
                 if (!verify ||
                     landedInField(target, beforeText, null, text.length, pasteWriteAt, commitDeadline)
@@ -626,7 +642,7 @@ class DictateAccessibilityService : AccessibilityService() {
             // 4. Last resort: rebuild around what the node merely claims. Only reached when the field
             //    refuses everything else, and there a possible prepend still beats no insert at all.
             val lastResortWriteAt = SystemClock.uptimeMillis()
-            if (target != null && content == null && setTextOnFocused(target, text, guessedContent(target))) {
+            if (guard == null && target != null && content == null && setTextOnFocused(target, text, guessedContent(target))) {
                 if (!verify ||
                     landedInField(target, beforeText, null, text.length, lastResortWriteAt, commitDeadline)
                 ) {
@@ -1310,6 +1326,50 @@ class DictateAccessibilityService : AccessibilityService() {
         return resolveFieldContent(node, readWholeFieldFromConnection())?.text ?: ""
     }
 
+    private fun preparePromptEditOnFocused(wholeField: Boolean): PromptEdit? {
+        val node = dictationTarget() ?: return null
+        val viaNodeOnly = isInsideImeWindow(node)
+        fun read(): PromptFieldState? {
+            if (instance !== this || dictationTarget() != node || !node.refresh()) return null
+            if (!wholeField && !viaNodeOnly && inputConnectionUsable()) {
+                val window = inputMethod?.currentInputConnection?.getSurroundingText(512, 512, 0) ?: return null
+                return PromptFieldState(
+                    window.text.toString(), minOf(window.selectionStart, window.selectionEnd),
+                    maxOf(window.selectionStart, window.selectionEnd), window.offset,
+                )
+            }
+            val content = resolveFieldContent(node, if (viaNodeOnly) null else readWholeFieldFromConnection()) ?: return null
+            // Paragraph WebViews cannot reliably expose their entire text without moving the selection.
+            if (content.isParagraphs) return null
+            return PromptFieldState(content.text, content.start, content.end)
+        }
+        return PromptEdit.capture(wholeField, ::read) { target, text ->
+            val before = read()
+            var committed = false
+            try {
+                val selected = if (before == null) false else if (!wholeField) true else if (!viaNodeOnly && inputConnectionUsable()) {
+                    selectViaInputConnection(target.start, target.end) &&
+                        awaitField { it.text == target.text && it.start == target.start && it.end == target.end }
+                } else {
+                    setSelection(node, target.start, target.end) && awaitSelection(node, target.start, target.end)
+                }
+                if (selected && read() == target) {
+                    committed = commitTextIntoFocused(
+                        text, verify = true,
+                        guard = { currentNode, _ -> currentNode == node && read() == target },
+                        allowSetText = wholeField || viaNodeOnly || !inputConnectionUsable(),
+                    )
+                }
+                committed
+            } finally {
+                if (!committed && wholeField && before != null && read()?.text == before.text) {
+                    if (!viaNodeOnly && inputConnectionUsable()) selectViaInputConnection(before.start, before.end)
+                    else setSelection(node, before.start, before.end)
+                }
+            }
+        }
+    }
+
     /**
      * Selects the whole field and returns all of its text, which the write that follows replaces. Null, with
      * the cursor back where it was, when there is none or the field does not show all of it as selected: the
@@ -1767,6 +1827,9 @@ class DictateAccessibilityService : AccessibilityService() {
 
         /** The full text of the focused field, or empty when the service is unavailable. */
         fun fullText(): String = instance?.fullTextOfFocused() ?: ""
+
+        fun preparePromptEdit(wholeField: Boolean): PromptEdit? =
+            instance?.preparePromptEditOnFocused(wholeField)
 
         /** Whether the focused field is a password field; false when the service is unavailable. */
         fun focusedFieldIsPassword(): Boolean = instance?.focusedFieldIsPasswordNow() ?: false

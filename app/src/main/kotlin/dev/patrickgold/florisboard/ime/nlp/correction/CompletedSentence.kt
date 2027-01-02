@@ -16,6 +16,14 @@ internal data class CompletedSentence(
     val trailingWhitespace: String,
 )
 
+internal fun textAppendedToSnapshot(snapshot: String, current: String, wholeField: Boolean): String? {
+    val start = current.lastIndexOf(snapshot)
+    if (start < 0 || (wholeField && start != 0)) return null
+    val suffix = current.substring(start + snapshot.length)
+    // A non-space immediately after a period may extend a URL or abbreviation, not a new sentence.
+    return suffix.takeIf { it.isEmpty() || (it.startsWith(' ') && '\n' !in it && '\r' !in it) }
+}
+
 /**
  * Finds the sentence just closed at the cursor. A missing earlier terminator is accepted only when the
  * caller knows it read the beginning of the field; a truncated editor window must not be rewritten.

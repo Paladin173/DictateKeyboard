@@ -16,6 +16,18 @@ import kotlin.test.assertNull
 
 class CompletedSentenceTest {
     @Test
+    fun `accepts next word typing only after an unchanged sentence and space`() {
+        assertEquals("", textAppendedToSnapshot("Before.", "Earlier. Before.", wholeField = false))
+        assertEquals("  ", textAppendedToSnapshot("Before.", "Before.  ", wholeField = true))
+        assertEquals(" Next", textAppendedToSnapshot("Before.", "Earlier. Before. Next", wholeField = false))
+        assertNull(textAppendedToSnapshot("Before.", "Earlier. Before.", wholeField = true))
+        assertNull(textAppendedToSnapshot("Before.", "Earlier. Changed. ", wholeField = false))
+        assertNull(textAppendedToSnapshot("Before.", "Before.com", wholeField = true))
+        assertNull(textAppendedToSnapshot("Before.", "Earlier. Before.\n", wholeField = false))
+        assertNull(textAppendedToSnapshot("Before.", "Before. Next\n", wholeField = true))
+    }
+
+    @Test
     fun `extracts only the completed sentence and keeps following whitespace`() {
         val text = "Earlier. i cant beleive it."
         assertEquals(
