@@ -134,10 +134,11 @@ class InputEventDispatcher private constructor(private val repeatableKeyCodes: I
                         val repeatData = determineRepeatData(data)
                         val repeatDelay = determineRepeatDelay(repeatData)
                         while (isActive) {
-                            val onRepeatResult = withContext(Dispatchers.Main) { onRepeat() }
-                            if (onRepeatResult) {
-                                keyEventReceiver?.onInputKeyRepeat(repeatData)
-                                pressedKeyInfo.blockUp = true
+                            withContext(Dispatchers.Main) {
+                                if (onRepeat()) {
+                                    keyEventReceiver?.onInputKeyRepeat(repeatData)
+                                    pressedKeyInfo.blockUp = true
+                                }
                             }
                             delay(repeatDelay)
                         }

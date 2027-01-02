@@ -3402,16 +3402,21 @@ object DictateController {
         return true
     }
 
-    private fun copyToSystemClipboard(context: Context, text: String) {
+    private fun copyToSystemClipboard(context: Context, text: String): Boolean {
         // Already there, so writing it again would buy nothing but a second "copied" notice. This is the
         // normal case on the failure route: the paste attempt put the text on the clipboard moments ago,
         // and then the failure handler goes to copy the very same text as the recovery route.
-        if (DictateAccessibilityService.lastClipText == text) return
-        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        if (DictateAccessibilityService.lastClipText == text) return true
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: run {
+            Log.w("DictateClipboard", "Clipboard service unavailable")
+            return false
+        }
         val copied = runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("Dictate", text)) }
         // Tell the overlay what is on the clipboard now, so a paste-based insert moments later does not
         // write the identical text a second time either.
         if (copied.isSuccess) DictateAccessibilityService.lastClipText = text
+        else Log.w("DictateClipboard", "Could not copy result: ${copied.exceptionOrNull()?.javaClass?.simpleName}")
+        return copied.isSuccess
     }
 
     // --- Real-time streaming (issue #128) -------------------------------------------------------
@@ -5614,25 +5619,7 @@ object DictateController {
             return
         }
 
-        var wholeField = false
-        val input: String? = when {
-            selectionOverride != null -> selectionOverride
-            !prompt.requiresSelection -> null
-            else -> {
-                val selected = sink.selectedText()
-                if (selected.isNotEmpty()) {
-                    selected
-                } else {
-                    // Nothing selected: the prompt works on the whole field, which is selected (so the
-                    // user sees what gets reworded) and read in the job below, once the request may go.
-                    // The read waits for the app (issue #473), and selecting before the check below left
-                    // a refused prompt's whole text selected under its error, for the next key to replace.
-                    if (sink.fullText().isBlank()) return // empty field – nothing to operate on
-                    wholeField = true
-                    null
-                }
-            }
-        }
+        val wholeField = prompt.requiresSelection && selectionOverride == null && sink.selectedText().isEmpty()
 
         // Asked of what the provider needs, not of whether a key is stored: a keyless Ollama server or a
         // server of the user's own used to be refused here with "No API key set".
@@ -5659,32 +5646,40 @@ object DictateController {
         }
 
         _state.value = UiState.Rewording(prompt.name ?: appContext.getString(R.string.dictate__status_rewording))
-        // Store the job so the stop button can abort this reword mid-generation (issue #192). Started on the
-        // spot, so a whole field is selected while the finger is still on the chip, as it always was, and
-        // not only once the keyboard has redrawn itself for the new state (issue #473).
+        // Capture without selecting, and select only after generation and a live target recheck.
         rewordJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                // A field that cannot be read in full is refused rather than reworded in part: the result
-                // replaces the whole selection, so a part sent for the whole deleted the rest (issue #473).
-                val source = if (wholeField) {
-                    sink.selectWholeField() ?: run {
-                        _state.value = UiState.Error(
-                            message = appContext.getString(R.string.dictate__error_prompt_field_unreadable),
-                        )
-                        return@launch
-                    }
-                } else {
-                    input
+                val edit = sink.preparePromptEdit(wholeField)
+                if (edit == null || (prompt.requiresSelection && edit.source.isBlank())) {
+                    _state.value = UiState.Error(
+                        message = appContext.getString(R.string.dictate__error_prompt_field_unreadable),
+                    )
+                    return@launch
                 }
+                if (selectionOverride != null && selectionOverride != edit.source) {
+                    _state.value = UiState.Error(
+                        message = appContext.getString(R.string.dictate__error_prompt_target_changed),
+                    )
+                    return@launch
+                }
+                val source = selectionOverride ?: edit.source.takeIf { prompt.requiresSelection }
                 val text = requestReword(raw, source, prompt.reasoning)
-                // commitText replaces the active selection if any, else inserts at the cursor.
-                val replaced = selectionToReplace(sink)
-                val committed = writeToSink(sink, text)
-                // Don't declare success over a write the field refused (issue #277) — the reworded text
-                // is the expensive part, and it goes to the clipboard rather than nowhere.
-                if (!reportOverlayInsertFailure(appContext, committed, text)) {
-                    rememberInsertion(appContext, listOf(text), replaced)
+                val committed = if (sink is AccessibilitySink) {
+                    withContext(Dispatchers.IO) { edit.commit(text) }
+                } else {
+                    edit.commit(text)
+                }
+                if (committed) {
+                    rememberInsertion(appContext, listOf(text), edit.source)
                     _state.value = UiState.Idle
+                } else {
+                    val copied = copyToSystemClipboard(appContext, text)
+                    _state.value = UiState.Error(
+                        message = appContext.getString(
+                            if (copied) R.string.dictate__error_prompt_result_copied
+                            else R.string.dictate__error_prompt_target_changed,
+                        ),
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e // stop button pressed: cancelRewording already reset the state, leave the field as-is

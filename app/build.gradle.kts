@@ -143,6 +143,15 @@ configure<ApplicationExtension> {
             isJniDebuggable = false
         }
 
+        // A non-debuggable local build that can coexist with the Play Store app.
+        create("enhanced") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".enhanced"
+            versionNameSuffix = "-enhanced+${getGitCommitHash(short = true).get()}"
+            isDebuggable = false
+            matchingFallbacks += listOf("debug")
+        }
+
         create("beta") {
             applicationIdSuffix = ".beta"
             versionNameSuffix = projectVersionNameSuffix
@@ -305,6 +314,7 @@ dependencies {
     testImplementation(libs.turbine)
     androidTestImplementation(libs.androidx.test.ext)
     androidTestImplementation(libs.androidx.test.espresso.core)
+    androidTestImplementation(libs.androidx.test.uiautomator)
 }
 
 // On-device STT (issue #104): the sherpa-onnx native libs are vendored, not committed (see

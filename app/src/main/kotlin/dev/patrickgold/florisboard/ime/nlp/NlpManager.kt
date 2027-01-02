@@ -236,15 +236,18 @@ class NlpManager(context: Context) {
 
     fun preload(subtype: Subtype) {
         scope.launch {
-            emojiSuggestionProvider.preload(subtype)
-            providers.withLock { providers ->
-                subtype.nlpProviders.forEach { _, providerId ->
-                    providers[providerId]?.let { provider ->
-                        provider.createIfNecessary()
-                        provider.preload(subtype)
+            val activeProviders = providers.withLock { providers ->
+                buildList {
+                    subtype.nlpProviders.forEach { _, providerId ->
+                        providers[providerId]?.let { add(it) }
                     }
                 }
             }
+            for (provider in activeProviders) {
+                provider.createIfNecessary()
+                provider.preload(subtype)
+            }
+            emojiSuggestionProvider.preload(subtype)
         }
     }
 
@@ -407,16 +410,7 @@ class NlpManager(context: Context) {
             emojiSuggestions.isNotEmpty() && emojiSearch -> {
                 emptyList()
             }
-            else -> {
-                val provider = getSuggestionProvider(subtype)
-                provider.suggest(
-                    subtype = subtype,
-                    content = content,
-                    maxCandidateCount = provider.maxCandidates,
-                    allowPossiblyOffensive = true,
-                    isPrivateSession = keyboardManager.activeState.isIncognitoMode,
-                )
-            }
+            else -> computeWordSuggestions(subtype, content)
         }
         // Words first, emoji after — a flat list, because where they end up on screen is
         // the strip's business, not this one's: [CandidatesRow] gives an emoji a narrow
@@ -426,6 +420,17 @@ class NlpManager(context: Context) {
             emojiSearch -> emojiSuggestions + suggestions
             else -> suggestions + emojiSuggestions
         }
+    }
+
+    private suspend fun computeWordSuggestions(subtype: Subtype, content: EditorContent): List<SuggestionCandidate> {
+        val provider = getSuggestionProvider(subtype)
+        return provider.suggest(
+            subtype = subtype,
+            content = content,
+            maxCandidateCount = provider.maxCandidates,
+            allowPossiblyOffensive = true,
+            isPrivateSession = keyboardManager.activeState.isIncognitoMode,
+        )
     }
 
     /**
@@ -493,6 +498,13 @@ class NlpManager(context: Context) {
      */
     fun getAutoCommitCandidate(composingWord: CharSequence): SuggestionCandidate? {
         return strip.autoCommitFor(composingWord.toString())
+    }
+
+    suspend fun autoCommitCandidateFor(subtype: Subtype, content: EditorContent): SuggestionCandidate? {
+        if (!wordSuggestionsWanted() || content.composingText.isBlank()) return null
+        // Emoji lookup must not consume the word-boundary correction deadline.
+        return WordCandidates(content.composingText, computeWordSuggestions(subtype, content))
+            .autoCommitFor(content.composingText)
     }
 
     /** Outcome of [addToUserDictionary], so the caller knows what (if anything) to tell the user. */

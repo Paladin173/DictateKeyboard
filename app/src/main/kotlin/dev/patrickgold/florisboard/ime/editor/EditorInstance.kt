@@ -614,6 +614,12 @@ class EditorInstance(context: Context) : AbstractEditorInstance(context) {
         return if (activeInfo.isRawInputEditor) "" else ic.getTextBeforeCursor(n, 0)?.toString()
     }
 
+    fun textAfterCursorFromEditor(n: Int): String? {
+        val ic = currentInputConnection() ?: return null
+        if (n < 1) return null
+        return if (activeInfo.isRawInputEditor) "" else ic.getTextAfterCursor(n, 0)?.toString()
+    }
+
     /** Whether the active field shows what is written into it, see [showsItsText]. True without a connection. */
     fun activeFieldShowsItsText(): Boolean {
         val ic = currentInputConnection() ?: return true

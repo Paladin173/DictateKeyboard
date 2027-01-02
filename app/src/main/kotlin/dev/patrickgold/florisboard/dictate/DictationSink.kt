@@ -52,6 +52,9 @@ interface DictationSink {
      */
     suspend fun selectWholeField(): String?
 
+    /** Captures a prompt target without selecting it; unsupported targets return null. */
+    suspend fun preparePromptEdit(wholeField: Boolean): PromptEdit? = null
+
     /**
      * Up to [length] characters in front of the cursor (in front of the selection, when there is one),
      * or null when the field cannot be read. Empty means the cursor sits at the start of the field —
@@ -156,6 +159,31 @@ class ImeDictationSink(context: Context) : DictationSink {
         val current = keyboardManager.fieldText(field)?.takeIf { it.text.isNotBlank() } ?: return null
         keyboardManager.setFieldText(field, current.selectAll())
         return current.text
+    }
+
+    override suspend fun preparePromptEdit(wholeField: Boolean): PromptEdit? {
+        val field = field()
+        if (field == null) {
+            return editorInstance.preparePromptEdit(wholeField) { field() == null }
+        }
+        return PromptEdit.capture(
+            wholeField,
+            read = {
+                if (field() != field) null else keyboardManager.fieldText(field)?.let {
+                    val start = it.selection?.first ?: it.cursor
+                    val end = it.selection?.last ?: it.cursor
+                    PromptFieldState(it.text, start, end)
+                }
+            },
+            write = { target, text ->
+                val current = keyboardManager.fieldText(field)
+                if (current == null) false else {
+                    keyboardManager.setFieldText(field, current.copy(selection = target.start..target.end).insert(text))
+                    keyboardManager.reevaluateInputShiftState()
+                    true
+                }
+            },
+        )
     }
 
     override fun textBeforeCursor(length: Int): String? {

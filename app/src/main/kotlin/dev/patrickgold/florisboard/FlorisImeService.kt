@@ -63,6 +63,7 @@ import dev.patrickgold.florisboard.ime.landscapeinput.showsFullscreenInput
 import dev.patrickgold.florisboard.ime.lifecycle.LifecycleInputMethodService
 import dev.patrickgold.florisboard.ime.media.emoji.EmojiData
 import dev.patrickgold.florisboard.ime.nlp.NlpInlineAutofill
+import dev.patrickgold.florisboard.ime.nlp.correction.LocalSentenceCorrector
 import dev.patrickgold.florisboard.ime.theme.WallpaperChangeReceiver
 import dev.patrickgold.florisboard.ime.window.ImeFormFactor
 import dev.patrickgold.florisboard.ime.window.ImeRootView
@@ -378,6 +379,8 @@ class FlorisImeService : LifecycleInputMethodService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        keyboardManager.onSentenceCorrectionSessionChanged()
+        LocalSentenceCorrector.release()
         // If the service is torn down mid-recording, finalize and keep the audio and release the mic
         // instead of leaking the (process-scoped) recorder (issue #147). No-op when not recording, and
         // for a dictation the keyboard does not own — the floating button's outlives it (issue #293).
@@ -389,6 +392,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         flogInfo { "restarting=$restarting info=${info?.debugSummarize()}" }
         super.onStartInput(info, restarting)
+        keyboardManager.onSentenceCorrectionSessionChanged()
         if (info == null) return
         val editorInfo = FlorisEditorInfo.wrap(info)
         editorInstance.handleStartInput(editorInfo)
@@ -414,6 +418,7 @@ class FlorisImeService : LifecycleInputMethodService() {
             activeState.isSelectionMode = editorInfo.initialSelection.isSelectionMode
             editorInstance.handleStartInputView(editorInfo, isRestart = restarting)
         }
+        keyboardManager.prepareSentenceCorrection()
 
         // Typed snippet triggers (issue #283) are plain local text and must work without rewording ever
         // being switched on — so they get their own refresh here rather than riding on the prompt strip's.
@@ -529,12 +534,14 @@ class FlorisImeService : LifecycleInputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         flogInfo { "finishing=$finishingInput" }
         super.onFinishInputView(finishingInput)
+        keyboardManager.onSentenceCorrectionSessionChanged()
         editorInstance.handleFinishInputView()
     }
 
     override fun onFinishInput() {
         flogInfo { "(no args)" }
         super.onFinishInput()
+        keyboardManager.onSentenceCorrectionSessionChanged()
         editorInstance.handleFinishInput()
         NlpInlineAutofill.clearInlineSuggestions()
     }

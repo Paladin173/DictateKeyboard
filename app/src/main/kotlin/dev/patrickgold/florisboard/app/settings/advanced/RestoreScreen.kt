@@ -65,6 +65,7 @@ import dev.patrickgold.florisboard.dictate.symbols.CustomSymbolsStore
 import dev.patrickgold.florisboard.ime.clipboard.provider.ClipboardFileStorage
 import dev.patrickgold.florisboard.ime.clipboard.provider.ClipboardItem
 import dev.patrickgold.florisboard.ime.clipboard.provider.ItemType
+import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
 import dev.patrickgold.florisboard.lib.cache.CacheManager
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.florisboard.lib.ext.ExtensionManager
@@ -611,6 +612,14 @@ fun RestoreScreen() = FlorisScreen {
                             fontStyle = FontStyle.Italic,
                         )
                     }
+                }
+                if (workspace.restoreErrorId == null && !MindTypeModelManager.isInstalled(context)) {
+                    Text(
+                        modifier = Modifier.padding(FlorisCardDefaults.ContentPadding),
+                        text = stringRes(R.string.backup_and_restore__restore__metadata_note_grammar_model),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontStyle = FontStyle.Italic,
+                    )
                 }
                 // A plain statement of fact, not a warning: an archive can legitimately carry no keys, and
                 // the point is only that the user learns it here rather than after the device change.

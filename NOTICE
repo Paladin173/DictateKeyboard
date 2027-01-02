@@ -87,6 +87,19 @@ except where noted below.
     are unchanged.
 
 ================================================================================
+On-device English grammar correction model
+================================================================================
+
+Downloaded on demand; the model is not part of this source distribution.
+
+    MindType tagger v2.0 — Mindscend —
+    https://huggingface.co/Mindscend/mindtype-tagger-v2.0
+    The model, tokenizer, and inference code are licensed under Apache-2.0. The
+    model card identifies FineWeb-Edu (ODC-BY) and CoEdIT (Apache-2.0) among its
+    training data sources. The app downloads the pinned ONNX model and associated
+    tokenizer files from Hugging Face without modification.
+
+================================================================================
 Chinese Pinyin language pack
 ================================================================================
 

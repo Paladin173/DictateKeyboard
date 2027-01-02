@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <string name="app_name">Dictate</string>
+    <string name="app_name">Dictate Enhanced</string>
 
     <string name="key__phone_pause" comment="Label for the Pause key in the telephone keyboard layout">Pause</string>
     <string name="key__phone_wait" comment="Label for the Wait key in the telephone keyboard layout">Wait</string>
@@ -771,6 +771,21 @@
     <string name="pref__suggestion__api30_inline_suggestions_enabled__summary" comment="Preference summary">Show inline suggestions provided by autofill services</string>
     <string name="pref__suggestion__incognito_mode__label" comment="Label of Incognito mode preference in Typing">Incognito mode</string>
     <string name="pref__correction__title" comment="Preference group title">Corrections</string>
+    <string name="pref__correction__auto_sentence_grammar__label" comment="Opt-in for automatic on-device English sentence correction">Correct sentences automatically</string>
+    <string name="pref__correction__auto_sentence_grammar__summary" comment="Explains scope and privacy of the automatic grammar setting">After . ! or ?, check the completed English sentence on this device. Enter waits for correction before the editor’s action. Backspace undoes the last change. No cloud provider is used.</string>
+    <string name="pref__correction__auto_sentence_grammar__model_missing" comment="Explains why sentence correction is unavailable">Download the local English grammar model below. It runs inside the keyboard without sending your text online.</string>
+    <string name="pref__correction__grammar_model__title" comment="Action to prepare the shared on-device proofreading model">Local English grammar (28 MB)</string>
+    <string name="pref__correction__grammar_model__available" comment="The local model download requires an explicit tap">Tap to download the 28 MB English grammar model and enable sentence correction. Typed text stays on this device. Tap again during download to cancel.</string>
+    <string name="pref__correction__grammar_model__installed" comment="Tapping an installed model opens removal confirmation">Ready on this device. Use the switch above to enable or disable correction. Tap here to delete the downloaded grammar model.</string>
+    <string name="pref__correction__grammar_model__downloading" comment="{percent} is platform-reported download progress">Android is preparing the local model… {percent}%</string>
+    <string name="pref__correction__grammar_model__unsupported">On-device proofreading is not available on this device. Typing and manual prompts remain available.</string>
+    <string name="sentence_correction_failed">Couldn’t safely correct this sentence. Your text was kept; check on-device proofreading under Typing.</string>
+    <string name="sentence_correction_enter_failed">Couldn’t safely correct the message. Enter was not sent. Review the text or turn off automatic sentence correction to send without it.</string>
+    <string name="sentence_correction_enter_pending">Correcting on this device before Enter… Continue typing to cancel.</string>
+    <string name="sentence_correction_enter_skipped">Local proofreading could not run. Using Enter with your original text.</string>
+    <string name="pref__correction__grammar_model__failed" comment="{error} is a non-sensitive download or integrity error">Download failed: {error}. Tap to retry.</string>
+    <string name="pref__correction__grammar_model__delete_failed" comment="Shown when the downloaded correction model could not be removed">Couldn’t remove the correction model.</string>
+    <string name="pref__correction__grammar_model__what" comment="Object named by the model removal confirmation">MindType v2.0 English correction model</string>
     <string name="pref__correction__auto_capitalization__label" comment="Preference title">Auto-capitalization</string>
     <string name="pref__correction__auto_capitalization__summary" comment="Preference summary">Capitalize words based on the current input context</string>
     <string name="pref__correction__auto_space_punctuation__label" comment="Preference title">Auto-space after punctuation</string>
@@ -1387,7 +1402,8 @@
     <string name="backup_and_restore__restore__metadata">Selected backup archive</string>
     <string name="backup_and_restore__restore__metadata_warn_different_version">This backup archive was generated in another version than current, which is generally supported. Be aware though that minor issues can occur or some preferences may not get transferred properly due to feature differences.</string>
     <string name="backup_and_restore__restore__metadata_warn_different_vendor">This backup archive was generated in a third-party app, which is generally not supported. Data losses may occur, restore at your own risk!</string>
-    <string name="backup_and_restore__restore__metadata_note_no_credentials">This backup archive contains no API keys or passwords. Everything else is restored. Merging keeps the keys already on this device; erasing removes them — including a Dictate Cloud recovery code, which cannot be typed back in.</string>
+    <string name="backup_and_restore__restore__metadata_note_no_credentials">This backup archive contains no API keys or passwords. Merging keeps the keys already on this device; erasing removes them — including a Dictate Cloud recovery code, which cannot be typed back in.</string>
+    <string name="backup_and_restore__restore__metadata_note_grammar_model">On-device AI models are not included in backups. After restoring, open Typing to check proofreading availability and enable it under Corrections.</string>
     <string name="backup_and_restore__restore__encrypted">This backup archive is protected with a password. Enter it to see what the archive contains.</string>
     <string name="backup_and_restore__restore__unlock">Unlock</string>
     <string name="backup_and_restore__restore__wrong_password">Wrong password</string>
@@ -2066,13 +2082,15 @@
     <string name="dictate__voice_input_transcribing" comment="Status in the system voice-input popup while transcribing (issue #67)">Transcribing…</string>
     <string name="dictate__voice_input_stop" comment="Button in the system voice-input popup to stop recording and transcribe now (issue #67)">Done</string>
     <string name="dictate__voice_input_hint" comment="Subtle hint under the orb in the voice-input UI (issue #67)">Tap to send</string>
-    <string name="dictate__voice_ime_label" comment="Name of the Dictate voice input method shown in system keyboard settings (issue #67)">Dictate voice input</string>
+    <string name="dictate__voice_ime_label" comment="Name of the Dictate voice input method shown in system keyboard settings (issue #67)">Dictate Enhanced voice input</string>
     <string name="dictate__error_no_api_key" comment="Error when no API key is configured">No API key set – configure it in the Dictate settings.</string>
     <string name="dictate__error_no_rewording_model" comment="Error when a rewording is asked for but the rewording provider has no model chosen and no default of its own. %1$s is the provider's name, e.g. Mistral AI or Ollama.">Choose a rewording model for %1$s</string>
     <string name="dictate__error_transcription_failed" comment="Generic transcription failure">Transcription failed.</string>
     <string name="dictate__error_unknown" comment="Unknown transcription error">Unknown error during transcription.</string>
     <string name="dictate__error_rewording_failed" comment="Generic rewording (GPT) failure">Rewording failed.</string>
     <string name="dictate__error_prompt_field_unreadable" comment="Short error: a prompt was tapped with nothing selected, so it works on the whole text field, but the app did not hand over all of its text. Nothing was sent. Selecting the text by hand and tapping the prompt again works. One line on the keyboard, so keep it short.">Couldn’t read the whole text – select it first</string>
+    <string name="dictate__error_prompt_target_changed">Couldn’t safely insert the result – the field may have changed</string>
+    <string name="dictate__error_prompt_result_copied">Couldn’t confirm insertion – result copied. Check the field before pasting.</string>
     <string name="dictate__error_prompt_without_text" comment="Short error: a prompt was sent without any text to work on, and the AI answered with nothing. One line on the keyboard, so keep it short. Tapping it shows one of the two explanations below.">No text was sent with the prompt</string>
     <string name="dictate__error_prompt_without_text_detail" comment="Explanation in the error details popup for a saved prompt that was sent without a text. %1$s is the name of the prompt’s switch, 'Requires selection' (dictate__prompt_requires_selection_title).">Only the prompt itself was sent, and the model answered with nothing. If the prompt is meant to work on your text, turn on “%1$s” in its settings.</string>
     <string name="dictate__error_live_prompt_without_text_detail" comment="Explanation in the error details popup for a live prompt (a spoken instruction) that was sent while no text was selected. Use the same name for the live prompt as in quick_action__dictate_live_prompt.">With the live prompt, what you say is the instruction, not the text. Select the text it should work on first, or use the microphone button to dictate.</string>
