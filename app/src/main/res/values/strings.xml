@@ -775,13 +775,14 @@
     <string name="pref__correction__auto_sentence_grammar__summary" comment="Explains scope and privacy of the automatic grammar setting">After . ! or ?, check the completed English sentence on this device. Enter waits for correction before the editor’s action. Backspace undoes the last change. No cloud provider is used.</string>
     <string name="pref__correction__auto_sentence_grammar__model_missing" comment="Explains why sentence correction is unavailable">Download the local English grammar model below. It runs inside the keyboard without sending your text online.</string>
     <string name="pref__correction__grammar_model__title" comment="Action to prepare the shared on-device proofreading model">Local English grammar (28 MB)</string>
-    <string name="pref__correction__grammar_model__available" comment="Model availability is checked before explicit setup">Tap to check availability, download the required local feature if necessary, and enable sentence correction. Typed text stays on this device.</string>
-    <string name="pref__correction__grammar_model__installed" comment="Shared model is ready; tapping enables correction">Ready on this device. Tap to enable sentence correction. Disable it using the switch above; the shared Android model is not deleted.</string>
+    <string name="pref__correction__grammar_model__available" comment="The local model download requires an explicit tap">Tap to download the 28 MB English grammar model and enable sentence correction. Typed text stays on this device. Tap again during download to cancel.</string>
+    <string name="pref__correction__grammar_model__installed" comment="Tapping an installed model opens removal confirmation">Ready on this device. Use the switch above to enable or disable correction. Tap here to delete the downloaded grammar model.</string>
     <string name="pref__correction__grammar_model__downloading" comment="{percent} is platform-reported download progress">Android is preparing the local model… {percent}%</string>
     <string name="pref__correction__grammar_model__unsupported">On-device proofreading is not available on this device. Typing and manual prompts remain available.</string>
     <string name="sentence_correction_failed">Couldn’t safely correct this sentence. Your text was kept; check on-device proofreading under Typing.</string>
     <string name="sentence_correction_enter_failed">Couldn’t safely correct the message. Enter was not sent. Review the text or turn off automatic sentence correction to send without it.</string>
     <string name="sentence_correction_enter_pending">Correcting on this device before Enter… Continue typing to cancel.</string>
+    <string name="sentence_correction_enter_skipped">Local proofreading could not run. Using Enter with your original text.</string>
     <string name="pref__correction__grammar_model__failed" comment="{error} is a non-sensitive download or integrity error">Download failed: {error}. Tap to retry.</string>
     <string name="pref__correction__grammar_model__delete_failed" comment="Shown when the downloaded correction model could not be removed">Couldn’t remove the correction model.</string>
     <string name="pref__correction__grammar_model__what" comment="Object named by the model removal confirmation">MindType v2.0 English correction model</string>

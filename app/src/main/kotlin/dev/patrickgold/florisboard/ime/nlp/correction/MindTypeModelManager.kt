@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,7 +133,9 @@ internal object MindTypeModelManager {
         if (_download.value?.error != null) _download.value = null
     }
 
-    fun delete(context: Context): Boolean {
+    suspend fun delete(context: Context): Boolean {
+        val job = synchronized(lock) { downloadJob }
+        job?.cancelAndJoin()
         return modelDir(context).let { !it.exists() || it.deleteRecursively() }
     }
 

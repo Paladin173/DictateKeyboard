@@ -2,6 +2,7 @@ package dev.patrickgold.florisboard.ime.nlp.correction
 
 import android.content.Context
 import android.util.Log
+import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +63,35 @@ internal object LocalSentenceCorrector {
 
     fun enable(context: Context) {
         applicationContext = context.applicationContext
-        MindTypeModelManager.downloadAndEnable(context.applicationContext)
+        scope.launch {
+            try {
+                mutex.withLock {
+                    MindTypeModelManager.clearFailure()
+                    if (prepare(context.applicationContext) == Status.AVAILABLE) {
+                        val prefs by FlorisPreferenceStore
+                        prefs.correction.autoSentenceGrammar.set(true).getOrThrow()
+                    } else {
+                        MindTypeModelManager.downloadAndEnable(context.applicationContext)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("LocalSentenceCorrection", "Could not enable the local model", e)
+                mutableState.value = State(Status.FAILED, error = e.javaClass.simpleName)
+            }
+        }
+    }
+
+    suspend fun delete(context: Context) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val prefs by FlorisPreferenceStore
+            prefs.correction.autoSentenceGrammar.set(false).getOrThrow()
+            MindTypeSentenceCorrector.release()
+            check(MindTypeModelManager.delete(context.applicationContext)) { "Could not delete the local grammar model" }
+            MindTypeModelManager.clearFailure()
+            mutableState.value = State(Status.NEEDS_DOWNLOAD)
+        }
     }
 
     suspend fun correct(context: Context, sentence: String, personalWords: Set<String>): String =
@@ -73,12 +102,14 @@ internal object LocalSentenceCorrector {
                 coroutineContext.ensureActive()
                 inferenceCount++
                 val suggestion = checkNotNull(MindTypeSentenceCorrector.correct(context, sentence.trimEnd(), personalWords)) {
+                    mutableState.value = State(Status.FAILED, error = "Local grammar inference failed")
                     "Local grammar inference failed"
                 }
                 coroutineContext.ensureActive()
                 // Agreement edits must settle together, not leave a partially corrected verb phrase.
                 inferenceCount++
                 val verified = checkNotNull(MindTypeSentenceCorrector.correct(context, suggestion, personalWords)) {
+                    mutableState.value = State(Status.FAILED, error = "Local grammar verification failed")
                     "Local grammar verification failed"
                 }
                 coroutineContext.ensureActive()

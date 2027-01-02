@@ -418,6 +418,7 @@ class FlorisImeService : LifecycleInputMethodService() {
             activeState.isSelectionMode = editorInfo.initialSelection.isSelectionMode
             editorInstance.handleStartInputView(editorInfo, isRestart = restarting)
         }
+        keyboardManager.prepareSentenceCorrection()
 
         // Typed snippet triggers (issue #283) are plain local text and must work without rewording ever
         // being switched on — so they get their own refresh here rather than riding on the prompt strip's.

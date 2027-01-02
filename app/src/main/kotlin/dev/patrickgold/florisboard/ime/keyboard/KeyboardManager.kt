@@ -822,7 +822,9 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val dictionaries = DictionaryManager.default()
         val userWords = listOfNotNull(dictionaries.florisUserDictionaryDao(), dictionaries.systemUserDictionaryDao())
             .flatMap { dao -> dao.queryAllFuzzyLocale(subtype.primaryLocale).map { it.word } }
-        userWords.toSet()
+        val learned = LearnedWordsStore.snapshot(appContext, subtype.primaryLocale.language)
+            .entriesStartingWith("", 0.0, LearnedWordsStore.MAX_WORDS_PER_LANG).map { it.first }
+        (userWords + learned).toSet()
     }
 
     private fun maybeCorrectFinishedWord(
@@ -914,6 +916,12 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         cancelSentenceCorrection()
         cancelWordCorrections()
         pendingSentenceCorrectionUndo = null
+    }
+
+    fun prepareSentenceCorrection() {
+        if (prefs.correction.autoSentenceGrammar.get() && canCorrectTypedText()) {
+            LocalSentenceCorrector.refresh(appContext)
+        }
     }
 
     /**
@@ -1546,7 +1554,8 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val after = editorInstance.textAfterCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH)
         val cursor = editorInstance.cursorPositionFromEditor()
         if (before == null || after == null || cursor == null || after.isNotEmpty()) {
-            appContext.showLongToastSync(R.string.sentence_correction_enter_failed)
+            appContext.showLongToastSync(R.string.sentence_correction_enter_skipped)
+            performEnter()
             return
         }
         if (before.isBlank() || before.none(Char::isLetter)) {
@@ -1557,7 +1566,8 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val existing = completedSentenceBeforeCursor(core, before.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH)
         val completed = existing ?: completedSentenceBeforeCursor("$core!", before.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH)
         if (completed == null) {
-            appContext.showLongToastSync(R.string.sentence_correction_enter_failed)
+            appContext.showLongToastSync(R.string.sentence_correction_enter_skipped)
+            performEnter()
             return
         }
         cancelSentenceCorrection()
@@ -1566,6 +1576,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         val generation = sentenceCorrectionGeneration
         appContext.showLongToastSync(R.string.sentence_correction_enter_pending)
         sentenceCorrectionJob = scope.launch(Dispatchers.Main.immediate) {
+            var editAttempted = false
             try {
                 val original = if (existing == null) completed.text.dropLast(1) else completed.text
                 val corrected = withTimeout(5_000) {
@@ -1576,22 +1587,30 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                     canCorrectTypedText()
                 ) { "The editor changed during correction" }
                 val replacement = before.replaceRange(completed.start, core.length, corrected)
+                editAttempted = replacement != before
                 check(editorInstance.replaceVerifiedTextBeforeCursor(before, replacement, cursor, after)) {
                     "The editor did not confirm the corrected message"
                 }
                 enterCorrectionPending = false
-                performEnter(learnWord = false)
-            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                flogError(LogTopic.KEY_EVENTS) { "Correction before Enter timed out" }
-                if (generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info) {
-                    appContext.showLongToast(R.string.sentence_correction_enter_failed)
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
+                performEnter(learnWord = corrected == original)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException &&
+                    e !is kotlinx.coroutines.TimeoutCancellationException
+                ) throw e
                 flogError(LogTopic.KEY_EVENTS) { "Correction before Enter failed: ${e.javaClass.simpleName}" }
                 if (generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info) {
-                    appContext.showLongToast(R.string.sentence_correction_enter_failed)
+                    if (!editAttempted && subtypeManager.activeSubtype == subtype && canCorrectTypedText() &&
+                        prefs.correction.autoSentenceGrammar.get() &&
+                        editorInstance.cursorPositionFromEditor() == cursor &&
+                        editorInstance.textBeforeCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH) == before &&
+                        editorInstance.textAfterCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH) == after
+                    ) {
+                        enterCorrectionPending = false
+                        appContext.showLongToast(R.string.sentence_correction_enter_skipped)
+                        performEnter()
+                    } else {
+                        appContext.showLongToast(R.string.sentence_correction_enter_failed)
+                    }
                 }
             } finally {
                 if (generation == sentenceCorrectionGeneration) enterCorrectionPending = false

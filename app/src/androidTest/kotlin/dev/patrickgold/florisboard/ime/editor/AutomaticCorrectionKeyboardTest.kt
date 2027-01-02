@@ -24,13 +24,14 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 
 @RunWith(AndroidJUnit4::class)
 class AutomaticCorrectionKeyboardTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val device = UiDevice.getInstance(instrumentation)
-    private val benchmarkPackage = "net.devemperor.dictate.benchmark"
+    private val benchmarkPackage = instrumentation.context.packageName
     private val prefs by FlorisPreferenceStore
     private val manager by context.keyboardManager()
     private val editor by context.editorInstance()
@@ -73,9 +74,20 @@ class AutomaticCorrectionKeyboardTest {
         prefs.suggestion.enabled.set(true).getOrThrow()
         prefs.suggestion.autoCorrect.set(true).getOrThrow()
         prefs.correction.autoSentenceGrammar.set(true).getOrThrow()
+        val models = dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
+        if (!models.isInstalled(context)) {
+            check(InstrumentationRegistry.getArguments().getString("downloadGrammarModel") == "true") {
+                "Install the local grammar model in Typing, or explicitly pass -e downloadGrammarModel true"
+            }
+            models.downloadAndEnable(context)
+            kotlinx.coroutines.withTimeout(120_000) {
+                models.download.first { it == null || it.error != null }
+            }
+            check(models.isInstalled(context)) { "Grammar model setup failed: ${models.download.value?.error}" }
+        }
         val session = SystemClock.elapsedRealtimeNanos().toString()
         context.startActivity(Intent().setComponent(ComponentName(
-            benchmarkPackage, "$benchmarkPackage.BenchmarkActivity",
+            benchmarkPackage, CorrectionTestEditorActivity::class.java.name,
         )).putExtra("session", session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         assertTrue(device.wait(Until.hasObject(target("Dictate synthetic session").text(session)), 15_000))
         assertTrue(device.wait(Until.hasObject(target("Dictate synthetic message")), 15_000))
@@ -147,7 +159,7 @@ class AutomaticCorrectionKeyboardTest {
             val candidate = kotlinx.coroutines.withTimeout(1_500) {
                 nlp.autoCommitCandidateFor(subtypes.activeSubtype, captured)
             }
-            assertTrue("The fresh lookup must propose the expected correction", candidate?.text == expected)
+            assertTrue("Synthetic lookup for $word expected $expected, actual=${candidate?.text}", candidate?.text == expected)
             device.findObject(target("Dictate clear synthetic message")).click()
             await { hasField("") && editorIsAtFieldStart() }
         }
@@ -163,6 +175,7 @@ class AutomaticCorrectionKeyboardTest {
     @Test fun enterWaitsForCorrectedTextAndDoesNotSubmitTwice() = runBlocking {
         prefs.keyboard.enterSendsKeyPress.set(true).getOrThrow()
         type("i cant believe its already Friday")
+        val calls = LocalSentenceCorrector.inferenceCount
         val started = SystemClock.elapsedRealtime()
         instrumentation.runOnMainSync {
             dispatchKey(KeyCode.ENTER)
@@ -171,6 +184,69 @@ class AutomaticCorrectionKeyboardTest {
         await(5_000) { sends() == "1" }
         assertTrue(sent() in setOf("I can't believe it's already Friday", "I can't believe it's already Friday."))
         assertTrue(SystemClock.elapsedRealtime() - started < 5_000)
+        SystemClock.sleep(500)
+        assertEquals("1", sends())
+        assertEquals("Only one two-pass inference may start", 2L, LocalSentenceCorrector.inferenceCount - calls)
+    }
+
+    @Test fun ordinaryPunctuationAndTrailingEmojiDoNotSwallowEnter() {
+        for (text in listOf("ok!!", "wait...", "really?!", "Thanks! :)", "Thanks! \uD83D\uDC4D")) {
+            type(text)
+            key(KeyCode.ENTER)
+            await(5_000) { sends() == "1" }
+            assertTrue(sent().isNotBlank())
+            SystemClock.sleep(250)
+            assertEquals("1", sends())
+            device.findObject(target("Dictate clear synthetic message")).click()
+            await { editorIsAtFieldStart() }
+        }
+    }
+
+    @Test fun missingModelUsesNormalEnterWithoutInference() {
+        val dir = dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager.modelDir(context)
+        assertTrue("This test requires the installed grammar model", dir.isDirectory)
+        val held = java.io.File(dir.parentFile, "${dir.name}.native-test-held")
+        assertFalse("Do not overwrite a preserved model", held.exists())
+        assertTrue(dir.renameTo(held))
+        try {
+            val calls = LocalSentenceCorrector.inferenceCount
+            type("hello")
+            key(KeyCode.ENTER)
+            await(5_000) { sends() == "1" }
+            assertEquals("hello", sent())
+            assertEquals(calls, LocalSentenceCorrector.inferenceCount)
+        } finally {
+            assertTrue("Restore the model after missing-model validation", held.renameTo(dir))
+        }
+    }
+
+    @Test fun grammarPreservesLearnedWordsOutsideTheUserDictionaries() = runBlocking {
+        val store = dev.patrickgold.florisboard.ime.dictionary.LearnedWordsStore
+        val hadWord = store.snapshot(context, "en")
+            .entriesStartingWith("cant", 0.0, store.MAX_WORDS_PER_LANG).any { it.first.equals("cant", ignoreCase = true) }
+        if (!hadWord) store.note(context, "cant", "cant", "en")
+        try {
+            type("i cant believe its already Friday")
+            key(KeyCode.ENTER)
+            await(5_000) { sends() == "1" }
+            assertTrue("Learned spelling must survive contextual grammar", sent().contains(" cant "))
+            assertTrue("Unprotected grammar still corrects", sent().contains("it's already Friday"))
+        } finally {
+            if (!hadWord) store.forgetWord(context, "cant", "en")
+        }
+    }
+
+    @Test fun enterInTheMiddleOfMultilineTextPreservesBothSides() = runBlocking {
+        prefs.keyboard.enterSendsKeyPress.set(false).getOrThrow()
+        device.findObject(target("Dictate multiline synthetic field")).click()
+        device.findObject(target("Dictate synthetic message")).click()
+        await { editor.activeInfo.inputAttributes.flagTextMultiLine }
+        type("hello world")
+        device.findObject(target("Dictate place synthetic cursor")).click()
+        await { editor.cursorPositionFromEditor() == 5 }
+        key(KeyCode.ENTER)
+        await { field() == "hello\n world" }
+        assertEquals("0", sends())
     }
 
     @Test fun continuedTypingCancelsAnInFlightEnterWithoutSubmitting() {

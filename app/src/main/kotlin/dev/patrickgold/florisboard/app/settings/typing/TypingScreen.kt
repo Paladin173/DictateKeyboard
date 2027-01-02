@@ -40,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,15 +54,20 @@ import dev.patrickgold.florisboard.ime.keyboard.DoubleSpaceAction
 import dev.patrickgold.florisboard.ime.keyboard.IncognitoMode
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
 import dev.patrickgold.florisboard.ime.nlp.correction.LocalSentenceCorrector
+import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
+import dev.patrickgold.florisboard.lib.compose.FlorisConfirmDeleteDialog
 import dev.patrickgold.jetpref.datastore.ui.ExperimentalJetPrefDatastoreUi
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
 import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import org.florisboard.lib.android.AndroidVersion
+import org.florisboard.lib.android.showLongToast
 import org.florisboard.lib.compose.stringRes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalJetPrefDatastoreUi::class)
 @Composable
@@ -74,6 +80,8 @@ fun TypingScreen() = FlorisScreen {
     val observedModelState by LocalSentenceCorrector.state.collectAsState()
     val modelState = observedModelState
     val modelInstalled = modelState.status == LocalSentenceCorrector.Status.AVAILABLE
+    val (showModelDeleteDialog, setShowModelDeleteDialog) = remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(context) { LocalSentenceCorrector.refresh(context) }
 
     content {
@@ -230,8 +238,10 @@ fun TypingScreen() = FlorisScreen {
                     else -> stringRes(R.string.pref__correction__grammar_model__available)
                 },
                 onClick = {
-                    if (modelState.status != LocalSentenceCorrector.Status.DOWNLOADING) {
-                        LocalSentenceCorrector.enable(context)
+                    when {
+                        modelState.status == LocalSentenceCorrector.Status.DOWNLOADING -> MindTypeModelManager.cancel()
+                        modelInstalled -> setShowModelDeleteDialog(true)
+                        else -> LocalSentenceCorrector.enable(context)
                     }
                 },
             )
@@ -246,6 +256,26 @@ fun TypingScreen() = FlorisScreen {
                 title = stringRes(R.string.pref__correction__double_space_period__label),
                 summarySwitchDisabled = stringRes(R.string.state__disabled),
                 entries = enumDisplayEntriesOf(DoubleSpaceAction::class),
+            )
+        }
+
+        if (showModelDeleteDialog) {
+            FlorisConfirmDeleteDialog(
+                onConfirm = {
+                    setShowModelDeleteDialog(false)
+                    scope.launch {
+                        try {
+                            LocalSentenceCorrector.delete(context)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.w("LocalSentenceCorrection", "Could not delete the local model", e)
+                            context.showLongToast(R.string.pref__correction__grammar_model__delete_failed)
+                        }
+                    }
+                },
+                onDismiss = { setShowModelDeleteDialog(false) },
+                what = stringRes(R.string.pref__correction__grammar_model__what),
             )
         }
 
