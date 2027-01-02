@@ -64,8 +64,7 @@ import dev.patrickgold.florisboard.ime.nlp.SuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.WordOrigin
 import dev.patrickgold.florisboard.ime.nlp.WordSuggestionCandidate
 import dev.patrickgold.florisboard.ime.nlp.casedByShift
-import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
-import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeSentenceCorrector
+import dev.patrickgold.florisboard.ime.nlp.correction.LocalSentenceCorrector
 import dev.patrickgold.florisboard.ime.nlp.correction.completedSentenceBeforeCursor
 import dev.patrickgold.florisboard.ime.nlp.correction.textAppendedToSnapshot
 import dev.patrickgold.florisboard.ime.nlp.latin.DictFold
@@ -111,6 +110,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.florisboard.lib.android.AndroidKeyguardManager
 import org.florisboard.lib.android.showLongToast
 import org.florisboard.lib.android.showLongToastSync
@@ -781,14 +781,14 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
      * path needs to know, and asking [NlpManager] a second time after the commit would be a different
      * question.
      */
-    private fun endOfWord(): SuggestionCandidate? {
+    private fun endOfWord(deferLearning: Boolean = false): SuggestionCandidate? {
         val candidate = nlpManager.getAutoCommitCandidate(editorInstance.activeContent.composingText)
         if (candidate != null) {
             commitAutoCorrection(candidate)
             lastTypedWord = null
         } else {
             lastWordCorrection = null
-            offerFinishedWordForLearning()
+            if (deferLearning) lastTypedWord = null else offerFinishedWordForLearning()
         }
         TouchTrace.reset() // word boundary (issue #242)
         return candidate
@@ -798,21 +798,132 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         sentenceCorrectionGeneration++
         sentenceCorrectionJob?.cancel()
         sentenceCorrectionJob = null
+        enterCorrectionPending = false
+    }
+
+    private fun cancelWordCorrections() {
+        wordCorrectionJobs.forEach { it.cancel() }
+        wordCorrectionJobs.clear()
+    }
+
+    private fun canCorrectTypedText(): Boolean {
+        val info = editorInstance.activeInfo
+        return !info.isRawInputEditor && !info.inputAttributes.flagTextNoSuggestions &&
+            !info.imeOptions.flagNoPersonalizedLearning &&
+            info.inputAttributes.variation !in setOf(
+                InputAttributes.Variation.PASSWORD, InputAttributes.Variation.VISIBLE_PASSWORD,
+                InputAttributes.Variation.WEB_PASSWORD,
+            ) && activeState.keyVariation == KeyVariation.NORMAL && !activeState.isIncognitoMode &&
+            subtypeManager.activeSubtype.primaryLocale.language.equals("en", ignoreCase = true) &&
+            editorInstance.activeContent.selection.isCursorMode
+    }
+
+    private suspend fun personalCorrectionWords(subtype: Subtype): Set<String> = withContext(Dispatchers.IO) {
+        val dictionaries = DictionaryManager.default()
+        val userWords = listOfNotNull(dictionaries.florisUserDictionaryDao(), dictionaries.systemUserDictionaryDao())
+            .flatMap { dao -> dao.queryAllFuzzyLocale(subtype.primaryLocale).map { it.word } }
+        userWords.toSet()
+    }
+
+    private fun maybeCorrectFinishedWord(
+        content: EditorContent,
+        wasTyped: Boolean,
+        tapPoints: FloatArray?,
+        previousWord: String?,
+    ) {
+        val word = content.composingText
+        val info = editorInstance.activeInfo
+        val subtype = subtypeManager.activeSubtype
+        val generation = sentenceCorrectionGeneration
+        val expectedBefore = editorInstance.textBeforeCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH)
+        val expectedAfter = editorInstance.textAfterCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH)
+        val expectedCursor = editorInstance.cursorPositionFromEditor()
+        if (expectedBefore == null || expectedAfter == null || expectedCursor == null ||
+            !expectedBefore.endsWith("$word ")
+        ) {
+            flogError(LogTopic.KEY_EVENTS) { "Word-boundary correction could not capture the finished word" }
+            return
+        }
+        if (wordCorrectionJobs.size >= 4) {
+            flogError(LogTopic.KEY_EVENTS) { "Word-boundary correction queue is full" }
+            return
+        }
+        val job = scope.launch(Dispatchers.Main) {
+            try {
+                val candidate = withTimeout(1_500) {
+                    withContext(Dispatchers.Default) { nlpManager.autoCommitCandidateFor(subtype, content) }
+                }
+                if (generation != sentenceCorrectionGeneration || editorInstance.activeInfo !== info ||
+                    subtypeManager.activeSubtype != subtype || !canCorrectTypedText() ||
+                    !prefs.suggestion.enabled.get() || !prefs.suggestion.autoCorrect.get()
+                ) {
+                    android.util.Log.d("WordCorrection", "Discarded result after editor/session or eligibility change")
+                    return@launch
+                }
+                if (candidate == null) {
+                    android.util.Log.d("WordCorrection", "Fresh provider declined automatic correction")
+                    nlpManager.learnFinishedWord(word, if (wasTyped) WordOrigin.TYPED else WordOrigin.OTHER, tapPoints)
+                    if (wasTyped && previousWord != null &&
+                        content.textBeforeSelection.removeSuffix(word).trimEnd().endsWith(previousWord, ignoreCase = true)
+                    ) nlpManager.learnWordPair(previousWord, word)
+                    if (editorInstance.activeContent.textBeforeSelection.endsWith("$word ")) {
+                        lastTypedWord = word.takeIf { wasTyped }
+                    }
+                    return@launch
+                }
+                val current = editorInstance.textBeforeCursorFromEditor(
+                    expectedBefore.length + SENTENCE_GRAMMAR_ADDED_TEXT_LIMIT,
+                ) ?: run {
+                    android.util.Log.d("WordCorrection", "Live editor context is unavailable")
+                    return@launch
+                }
+                val appended = textAppendedToSnapshot(
+                    expectedBefore, current, expectedBefore.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH,
+                ) ?: run {
+                    android.util.Log.d("WordCorrection", "Original word snapshot changed")
+                    return@launch
+                }
+                if (appended.isNotEmpty() && expectedAfter.isNotEmpty()) return@launch
+                val replacement = candidate.text.toString()
+                if (editorInstance.replaceVerifiedTextBeforeCursor(
+                        "$word $appended", "$replacement $appended", expectedCursor + appended.length, expectedAfter,
+                    )
+                ) {
+                    if (appended.isBlank()) {
+                        pendingAutoCorrection = AutoCorrection(replacement, word)
+                        lastWordCorrection = pendingAutoCorrection
+                    }
+                } else {
+                    android.util.Log.d("WordCorrection", "Editor did not confirm the word correction")
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                flogError(LogTopic.KEY_EVENTS) { "Word-boundary correction exceeded its deadline" }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                android.util.Log.d("WordCorrection", "Pending word correction was cancelled")
+                throw e
+            } catch (e: Exception) {
+                flogError(LogTopic.KEY_EVENTS) { "Word-boundary correction failed: ${e.javaClass.simpleName}" }
+            } finally {
+                wordCorrectionJobs.remove(coroutineContext[Job])
+            }
+        }
+        wordCorrectionJobs.add(job)
     }
 
     fun onSentenceCorrectionSessionChanged() {
         cancelSentenceCorrection()
+        cancelWordCorrections()
         pendingSentenceCorrectionUndo = null
     }
 
     /**
-     * Checks the just-closed English sentence using the downloaded local tagger. The editor snapshot and
+     * Checks the just-closed English sentence using Android's local proofreading model. The editor snapshot and
      * field identity are rechecked after inference so slow work can never overwrite later typing.
      */
     private fun maybeCorrectCompletedSentence(terminal: String) {
         if (terminal !in SENTENCE_GRAMMAR_TERMINATORS) return
         if (!prefs.correction.autoSentenceGrammar.get()) return
-        if (!MindTypeModelManager.isInstalled(appContext)) return
+        if (!canCorrectTypedText()) return
         val info = editorInstance.activeInfo
         if (info.isRawInputEditor || info.inputAttributes.flagTextNoSuggestions) return
         if (info.imeOptions.flagNoPersonalizedLearning) return
@@ -836,29 +947,17 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         if (!completed.text.endsWith(terminal)) return
 
         cancelSentenceCorrection()
+        cancelWordCorrections()
         val generation = sentenceCorrectionGeneration
         val subtype = subtypeManager.activeSubtype
         val expectedBefore = contextText
         val wordCorrection = pendingAutoCorrection
         sentenceCorrectionJob = scope.launch(Dispatchers.Main.immediate) {
             try {
-                val personalWords = withContext(Dispatchers.IO) {
-                    val dictionaries = DictionaryManager.default()
-                    val userWords = listOfNotNull(
-                        dictionaries.florisUserDictionaryDao(),
-                        dictionaries.systemUserDictionaryDao(),
-                    ).flatMap { dao ->
-                        dao.queryAllFuzzyLocale(subtype.primaryLocale).map { it.word }
-                    }
-                    val learned = LearnedWordsStore.snapshot(
-                        appContext,
-                        subtype.primaryLocale.language,
-                    ).entriesStartingWith("", 0.0, 10_000).map { it.first }
-                    (userWords + learned).toSet()
+                val personalWords = personalCorrectionWords(subtype)
+                val corrected = withTimeout(5_000) {
+                    LocalSentenceCorrector.correct(appContext, completed.text, personalWords)
                 }
-                val corrected = withContext(Dispatchers.Default) {
-                    MindTypeSentenceCorrector.correct(appContext, completed.text, personalWords)
-                } ?: return@launch
                 if (corrected == completed.text) return@launch
                 if (generation != sentenceCorrectionGeneration || editorInstance.activeInfo !== info) return@launch
                 if (!prefs.correction.autoSentenceGrammar.get()) return@launch
@@ -919,10 +1018,18 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
                         TouchTrace.reset()
                     }
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                flogError(LogTopic.KEY_EVENTS) { "Local sentence correction timed out" }
+                if (generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info) {
+                    appContext.showLongToast(R.string.sentence_correction_failed)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 flogError(LogTopic.KEY_EVENTS) { "Local sentence correction failed: ${e.javaClass.simpleName}" }
+                if (generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info) {
+                    appContext.showLongToast(R.string.sentence_correction_failed)
+                }
             }
         }
     }
@@ -1211,6 +1318,8 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
     private var pendingSentenceCorrectionUndo: SentenceCorrectionUndo? = null
     private var sentenceCorrectionJob: Job? = null
     private var sentenceCorrectionGeneration = 0
+    private var enterCorrectionPending = false
+    private val wordCorrectionJobs = mutableSetOf<Job>()
 
     /**
      * The silent correction the last finished word ended in, until another word finishes (issue #428):
@@ -1413,6 +1522,84 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
      * Handles a [KeyCode.ENTER] event.
      */
     private fun handleEnter() {
+        val info = editorInstance.activeInfo
+        val performsAction = !info.imeOptions.flagNoEnterAction && when (info.imeOptions.action) {
+            ImeOptions.Action.DONE, ImeOptions.Action.GO, ImeOptions.Action.NEXT,
+            ImeOptions.Action.PREVIOUS, ImeOptions.Action.SEARCH, ImeOptions.Action.SEND -> true
+            else -> false
+        }
+        if (prefs.correction.autoSentenceGrammar.get() && canCorrectTypedText() &&
+            !inputEventDispatcher.isPressed(KeyCode.SHIFT) &&
+            (!prefs.keyboard.enterSendsKeyPress.get() || performsAction) &&
+            pendingSnippetTrigger() == null
+        ) {
+            correctBeforeEnter()
+        } else {
+            performEnter()
+        }
+    }
+
+    private fun correctBeforeEnter() {
+        val info = editorInstance.activeInfo
+        val subtype = subtypeManager.activeSubtype
+        val before = editorInstance.textBeforeCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH)
+        val after = editorInstance.textAfterCursorFromEditor(SENTENCE_GRAMMAR_CONTEXT_LENGTH)
+        val cursor = editorInstance.cursorPositionFromEditor()
+        if (before == null || after == null || cursor == null || after.isNotEmpty()) {
+            appContext.showLongToastSync(R.string.sentence_correction_enter_failed)
+            return
+        }
+        if (before.isBlank() || before.none(Char::isLetter)) {
+            performEnter()
+            return
+        }
+        val core = before.trimEnd()
+        val existing = completedSentenceBeforeCursor(core, before.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH)
+        val completed = existing ?: completedSentenceBeforeCursor("$core!", before.length < SENTENCE_GRAMMAR_CONTEXT_LENGTH)
+        if (completed == null) {
+            appContext.showLongToastSync(R.string.sentence_correction_enter_failed)
+            return
+        }
+        cancelSentenceCorrection()
+        cancelWordCorrections()
+        enterCorrectionPending = true
+        val generation = sentenceCorrectionGeneration
+        appContext.showLongToastSync(R.string.sentence_correction_enter_pending)
+        sentenceCorrectionJob = scope.launch(Dispatchers.Main.immediate) {
+            try {
+                val original = if (existing == null) completed.text.dropLast(1) else completed.text
+                val corrected = withTimeout(5_000) {
+                    LocalSentenceCorrector.correct(appContext, original, personalCorrectionWords(subtype))
+                }
+                check(generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info &&
+                    subtypeManager.activeSubtype == subtype && prefs.correction.autoSentenceGrammar.get() &&
+                    canCorrectTypedText()
+                ) { "The editor changed during correction" }
+                val replacement = before.replaceRange(completed.start, core.length, corrected)
+                check(editorInstance.replaceVerifiedTextBeforeCursor(before, replacement, cursor, after)) {
+                    "The editor did not confirm the corrected message"
+                }
+                enterCorrectionPending = false
+                performEnter(learnWord = false)
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                flogError(LogTopic.KEY_EVENTS) { "Correction before Enter timed out" }
+                if (generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info) {
+                    appContext.showLongToast(R.string.sentence_correction_enter_failed)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                flogError(LogTopic.KEY_EVENTS) { "Correction before Enter failed: ${e.javaClass.simpleName}" }
+                if (generation == sentenceCorrectionGeneration && editorInstance.activeInfo === info) {
+                    appContext.showLongToast(R.string.sentence_correction_enter_failed)
+                }
+            } finally {
+                if (generation == sentenceCorrectionGeneration) enterCorrectionPending = false
+            }
+        }
+    }
+
+    private fun performEnter(learnWord: Boolean = true) {
         // Enter ends a word too, and in a chat app it is the *usual* way to end the last one (issue
         // #375): a word typed on its own line was never counted, never paired with its predecessor and
         // therefore never learned, however often it was typed. Reported as "six sightings, still 1×".
@@ -1425,7 +1612,7 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // A pending snippet trigger is skipped for the same reason the space path skips it: there,
         // `expandSnippet` runs before `endOfWord` and the trigger never reaches the vocabulary (issue
         // #283). A shortcut somebody invented is not a word they typed.
-        if (pendingSnippetTrigger() == null) offerFinishedWordForLearning()
+        if (learnWord && pendingSnippetTrigger() == null) offerFinishedWordForLearning()
         TouchTrace.reset() // word boundary (issue #242)
         val info = editorInstance.activeInfo
         val isShiftPressed = inputEventDispatcher.isPressed(KeyCode.SHIFT)
@@ -1683,7 +1870,13 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         // Read while the word is still composing; applied below, once the correction path has had its
         // say and declined (issue #333).
         val standaloneCapitalization = pendingStandaloneCapitalization()
-        val candidate = endOfWord()
+        val wordContent = editorInstance.activeContent
+        val deferLearning = canCorrectTypedText() && prefs.suggestion.enabled.get() &&
+            prefs.suggestion.autoCorrect.get() && wordContent.composingText.isNotBlank()
+        val wasTyped = TouchTrace.wasFullyTyped(wordContent.composingText)
+        val tapPoints = TouchTrace.pointsFor(wordContent.composingText)
+        val previousWord = lastTypedWord
+        val candidate = endOfWord(deferLearning)
         if (candidate == null) {
             applyStandaloneCapitalization(standaloneCapitalization)
         }
@@ -1716,6 +1909,9 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
         if (!subtypeManager.activeSubtype.primaryLocale.supportsAutoSpace &&
                 candidate != null) { /* Do nothing */ } else {
             editorInstance.commitText(KeyCode.SPACE.toChar().toString())
+        }
+        if (candidate == null && deferLearning) {
+            maybeCorrectFinishedWord(wordContent, wasTyped, tapPoints, previousWord)
         }
     }
 
@@ -2221,7 +2417,14 @@ class KeyboardManager(context: Context) : InputKeyEventReceiver {
     }
 
     override fun onInputKeyUp(data: KeyData) = activeState.batchEdit {
-        if (data.code < 0 && data.code != KeyCode.SHIFT) cancelSentenceCorrection()
+        if (data.code == KeyCode.ENTER && enterCorrectionPending &&
+            !inputEventDispatcher.isPressed(KeyCode.SHIFT)
+        ) return@batchEdit
+        if (enterCorrectionPending && data.code != KeyCode.SHIFT) cancelSentenceCorrection()
+        if (data.code < 0 && data.code != KeyCode.SHIFT) {
+            cancelSentenceCorrection()
+            cancelWordCorrections()
+        }
         // Both undos last exactly one keystroke: anything but a plain backspace lets them go, and the
         // expansion and the correction re-arm themselves further down (issues #283, #295).
         if (data.code != KeyCode.DELETE) {

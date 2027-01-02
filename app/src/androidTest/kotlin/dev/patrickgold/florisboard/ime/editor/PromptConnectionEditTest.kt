@@ -107,6 +107,45 @@ class PromptConnectionEditTest {
         assertEquals(EditorRange.cursor(10), connection.selection())
     }
 
+    @Test
+    fun sentenceCorrectionChangesOnlyTheTypoAndPreservesFollowingTyping() {
+        val connection = FieldConnection("prefix I has it. next after").apply { start = 21; end = start }
+        assertTrue(commitVerifiedSentenceEdit(connection, "I has it. next", "I have it. next", 21, " after"))
+        assertEquals("prefix I have it. next after", connection.text)
+        assertEquals(EditorRange.cursor(22), connection.selection())
+        assertEquals("ve", connection.lastCommit)
+        assertEquals(EditorRange.normalized(11, 12), connection.selectionWrites.first())
+    }
+
+    @Test
+    fun sentenceCorrectionCannotSendOrOverwriteMovedAndEditedTargets() {
+        for (move in listOf(false, true)) {
+            val connection = FieldConnection(if (move) "I has it." else "I edited it.").apply {
+                if (move) { start = 2; end = 2 }
+            }
+            assertFalse(commitVerifiedSentenceEdit(connection, "I has it.", "I have it.", 9, ""))
+            assertEquals(0, connection.commits)
+            assertTrue(connection.selectionWrites.isEmpty())
+        }
+    }
+
+    @Test
+    fun rejectedSentenceEditRestoresCursorWithoutDeletingOriginalText() {
+        val connection = FieldConnection("I has it.").apply { rejectCommit = true }
+        assertFalse(commitVerifiedSentenceEdit(connection, "I has it.", "I have it.", 9, ""))
+        assertEquals("I has it.", connection.text)
+        assertEquals(EditorRange.cursor(9), connection.selection())
+    }
+
+    @Test
+    fun narrowEditNeverSplitsASurrogatePair() {
+        val connection = FieldConnection("I 👍 go.")
+        assertTrue(commitVerifiedSentenceEdit(connection, connection.text, "I 👎 go.", 8, ""))
+        assertEquals("I 👎 go.", connection.text)
+        assertEquals("👎", connection.lastCommit)
+        assertEquals(EditorRange.normalized(2, 4), connection.selectionWrites.first())
+    }
+
     private class FieldConnection(var text: String) : BaseInputConnection(
         View(InstrumentationRegistry.getInstrumentation().targetContext), true,
     ) {
@@ -118,6 +157,8 @@ class PromptConnectionEditTest {
         var transformCommit = false
         var exposeExtractedText = true
         var commits = 0
+        var lastCommit: String? = null
+        val selectionWrites = mutableListOf<EditorRange>()
 
         fun selection() = EditorRange.normalized(start, end)
 
@@ -143,6 +184,7 @@ class PromptConnectionEditTest {
         override fun endBatchEdit() = true
 
         override fun setSelection(start: Int, end: Int): Boolean {
+            selectionWrites.add(EditorRange.normalized(start, end))
             this.start = start
             this.end = if (clipSelection && start != end) (end - 1).coerceAtLeast(start) else end
             return true
@@ -150,6 +192,7 @@ class PromptConnectionEditTest {
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             commits++
+            lastCommit = text.toString()
             if (rejectCommit) return false
             if (filterCommit) return true
             val replacement = text.toString().let { if (transformCommit) it.uppercase() else it }

@@ -16,6 +16,16 @@ import kotlin.test.assertNull
 
 class CompletedSentenceTest {
     @Test
+    fun `preserves following typing when snapshot already includes the boundary space`() {
+        assertEquals("q", textAppendedToSnapshot("dont ", "dont q", wholeField = true))
+        assertEquals("Next", textAppendedToSnapshot("Before. ", "Before. Next", wholeField = true))
+        assertEquals("q", textAppendedToSnapshot("dont ", "Earlier. dont q", wholeField = false))
+        assertNull(textAppendedToSnapshot("dont ", "Earlier. dont q", wholeField = true))
+        assertNull(textAppendedToSnapshot("dont ", "don't q", wholeField = true))
+        assertNull(textAppendedToSnapshot("dont ", "dont q\n", wholeField = true))
+    }
+
+    @Test
     fun `accepts next word typing only after an unchanged sentence and space`() {
         assertEquals("", textAppendedToSnapshot("Before.", "Earlier. Before.", wholeField = false))
         assertEquals("  ", textAppendedToSnapshot("Before.", "Before.  ", wholeField = true))

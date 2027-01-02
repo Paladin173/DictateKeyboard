@@ -19,7 +19,7 @@ package dev.patrickgold.florisboard.ime.nlp.latin
  * with a slip in it — nothing matches and the walk reads all ~64,000 German words on every keystroke: up to
  * 29 ms on a Galaxy A55 release build. This finds the same words, in the same order, by binary search.
  *
- * Nothing is stored but one `IntArray` of ranks: the order compares the words themselves.
+ * Case comparison keys are cached so building the order does not repeatedly fold every character.
  *
  * @param words the ranked list, most frequent first.
  * @param keys the words' fold keys, aligned with [words], when the walk compares those instead ([DictFold]
@@ -27,9 +27,12 @@ package dev.patrickgold.florisboard.ime.nlp.latin
  */
 internal class PrefixOrder(private val words: List<String>, private val keys: List<String>?) {
 
-    private val byKey: IntArray = words.indices.sortedWith { a, b -> compare(keyOf(a), keyOf(b)) }.toIntArray()
+    private val comparisonKeys = keys ?: words.map { word ->
+        buildString(word.length) { for (ch in word) append(unit(ch)) }
+    }
+    private val byKey: IntArray = words.indices.sortedBy { comparisonKeys[it] }.toIntArray()
 
-    private fun keyOf(rank: Int): String = keys?.get(rank) ?: words[rank]
+    private fun keyOf(rank: Int): String = comparisonKeys[rank]
 
     /**
      * One character as a case-insensitive comparison sees it. `startsWith(…, ignoreCase = true)` counts two
@@ -39,36 +42,24 @@ internal class PrefixOrder(private val words: List<String>, private val keys: Li
      */
     private fun unit(c: Char): Char = if (keys == null) c.uppercaseChar().lowercaseChar() else c
 
-    private fun compare(a: String, b: String): Int {
-        val n = minOf(a.length, b.length)
-        for (i in 0 until n) {
-            val d = unit(a[i]).compareTo(unit(b[i]))
-            if (d != 0) return d
-        }
-        return a.length - b.length
-    }
-
-    private fun startsWith(key: String, prefix: String): Boolean {
-        if (key.length < prefix.length) return false
-        for (i in prefix.indices) if (unit(key[i]) != unit(prefix[i])) return false
-        return true
-    }
-
     /**
      * The ranks of every word starting with [prefix] (compared like the walk compares it), most frequent
      * first — or null when there are more than [limit]. A prefix that common is better served by the walk
      * itself, which finds its first few matches among the first few hundred words anyway.
      */
     fun ranksStartingWith(prefix: String, limit: Int): IntArray? {
+        val comparisonPrefix = if (keys == null) {
+            buildString(prefix.length) { for (ch in prefix) append(unit(ch)) }
+        } else prefix
         // The first entry whose key is not smaller than the prefix: every match follows it contiguously.
         var lo = 0
         var hi = byKey.size
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
-            if (compare(keyOf(byKey[mid]), prefix) < 0) lo = mid + 1 else hi = mid
+            if (keyOf(byKey[mid]) < comparisonPrefix) lo = mid + 1 else hi = mid
         }
         var end = lo
-        while (end < byKey.size && startsWith(keyOf(byKey[end]), prefix)) {
+        while (end < byKey.size && keyOf(byKey[end]).startsWith(comparisonPrefix)) {
             if (end - lo >= limit) return null
             end++
         }

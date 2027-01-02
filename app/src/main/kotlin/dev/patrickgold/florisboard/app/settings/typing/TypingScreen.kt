@@ -35,11 +35,11 @@ import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,10 +52,8 @@ import dev.patrickgold.florisboard.app.enumDisplayEntriesOf
 import dev.patrickgold.florisboard.ime.keyboard.DoubleSpaceAction
 import dev.patrickgold.florisboard.ime.keyboard.IncognitoMode
 import dev.patrickgold.florisboard.ime.nlp.SpellingLanguageMode
-import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeModelManager
-import dev.patrickgold.florisboard.ime.nlp.correction.MindTypeSentenceCorrector
+import dev.patrickgold.florisboard.ime.nlp.correction.LocalSentenceCorrector
 import dev.patrickgold.florisboard.ime.nlp.latin.AutoCorrectStrength
-import dev.patrickgold.florisboard.lib.compose.FlorisConfirmDeleteDialog
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.ui.ExperimentalJetPrefDatastoreUi
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
@@ -63,11 +61,7 @@ import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import org.florisboard.lib.android.AndroidVersion
-import org.florisboard.lib.android.showLongToast
 import org.florisboard.lib.compose.stringRes
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalJetPrefDatastoreUi::class)
 @Composable
@@ -77,14 +71,10 @@ fun TypingScreen() = FlorisScreen {
 
     val navController = LocalNavController.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val downloadState by MindTypeModelManager.download.collectAsState()
-    val currentDownload = downloadState
-    val (modelRevision, setModelRevision) = remember { mutableStateOf(0) }
-    val modelInstalled = remember(downloadState, modelRevision) {
-        MindTypeModelManager.isInstalled(context)
-    }
-    val (showModelDeleteDialog, setShowModelDeleteDialog) = remember { mutableStateOf(false) }
+    val observedModelState by LocalSentenceCorrector.state.collectAsState()
+    val modelState = observedModelState
+    val modelInstalled = modelState.status == LocalSentenceCorrector.Status.AVAILABLE
+    LaunchedEffect(context) { LocalSentenceCorrector.refresh(context) }
 
     content {
         // First on this screen rather than last (issue #375): the personal dictionary and the words the
@@ -226,24 +216,22 @@ fun TypingScreen() = FlorisScreen {
                 modifier = Modifier.settingsSearchAnchor("pref__correction__grammar_model__title"),
                 title = stringRes(R.string.pref__correction__grammar_model__title),
                 summary = when {
-                    currentDownload?.error != null -> stringRes(
+                    modelState.error != null -> stringRes(
                         R.string.pref__correction__grammar_model__failed,
-                        "error" to currentDownload.error,
+                        "error" to modelState.error,
                     )
-                    currentDownload != null -> stringRes(
+                    modelState.status == LocalSentenceCorrector.Status.DOWNLOADING -> stringRes(
                         R.string.pref__correction__grammar_model__downloading,
-                        "percent" to
-                            (currentDownload.downloaded * 100 / currentDownload.total).toInt(),
+                        "percent" to if (modelState.total > 0) (modelState.downloaded * 100 / modelState.total).toInt() else 0,
                     )
                     modelInstalled -> stringRes(R.string.pref__correction__grammar_model__installed)
+                    modelState.status == LocalSentenceCorrector.Status.UNAVAILABLE ->
+                        stringRes(R.string.pref__correction__grammar_model__unsupported)
                     else -> stringRes(R.string.pref__correction__grammar_model__available)
                 },
                 onClick = {
-                    when {
-                        currentDownload != null && currentDownload.error == null ->
-                            MindTypeModelManager.cancel()
-                        modelInstalled -> setShowModelDeleteDialog(true)
-                        else -> MindTypeModelManager.downloadAndEnable(context)
+                    if (modelState.status != LocalSentenceCorrector.Status.DOWNLOADING) {
+                        LocalSentenceCorrector.enable(context)
                     }
                 },
             )
@@ -292,26 +280,5 @@ fun TypingScreen() = FlorisScreen {
             )
         }
 
-        if (showModelDeleteDialog) {
-            FlorisConfirmDeleteDialog(
-                onConfirm = {
-                    setShowModelDeleteDialog(false)
-                    scope.launch {
-                        prefs.correction.autoSentenceGrammar.set(false)
-                        val deleted = withContext(Dispatchers.IO) {
-                            MindTypeSentenceCorrector.release()
-                            MindTypeModelManager.delete(context)
-                        }
-                        if (deleted) {
-                            setModelRevision(modelRevision + 1)
-                        } else {
-                            context.showLongToast(R.string.pref__correction__grammar_model__delete_failed)
-                        }
-                    }
-                },
-                onDismiss = { setShowModelDeleteDialog(false) },
-                what = stringRes(R.string.pref__correction__grammar_model__what),
-            )
-        }
     }
 }

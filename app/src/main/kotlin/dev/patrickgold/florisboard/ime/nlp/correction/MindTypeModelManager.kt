@@ -106,7 +106,7 @@ internal object MindTypeModelManager {
                 try {
                     install(appContext)
                     val prefs by FlorisPreferenceStore
-                    prefs.correction.autoSentenceGrammar.set(true)
+                    prefs.correction.autoSentenceGrammar.set(true).getOrThrow()
                     _download.value = null
                 } catch (e: CancellationException) {
                     _download.value = null

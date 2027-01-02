@@ -176,19 +176,24 @@ abstract class AbstractEditorInstance(context: Context) {
         }
 
         _lastCommitPosition.handleUpdateSelection(newSelection)
+        val expectedSelection = activeContent.selection
         val expected = runBlocking {
             expectedContentQueue.popUntilOrNull {
-                it.selection == newSelection && it.composing == composing &&
+                it.selection == newSelection &&
                     it.textBeforeSelection.length >= NumCharsSafeMarginBeforeCursor.coerceAtMost(it.selection.start)
             }
         }
-        if (expected != null) {
+        if (expected != null && expected.composing == composing) {
             activeCursorCapsMode = expected.cursorCapsMode()
             activeContent = expected
             keyboardManager.reevaluateInputShiftState()
             return
         }
 
+        // Composing callbacks may lag typing; an expected cursor update is not an external move.
+        if (expected == null && oldSelection != newSelection && newSelection != expectedSelection) {
+            keyboardManager.onSentenceCorrectionSessionChanged()
+        }
         // Get Text
         val textBeforeSelection =
             if (newSelection.start > 0) ic.getTextBeforeCursor(NumCharsBeforeCursor, 0) ?: "" else ""
@@ -450,7 +455,7 @@ abstract class AbstractEditorInstance(context: Context) {
         val ic = currentInputConnection() ?: return false
         val content = activeContent
         if (!content.selection.isCursorMode || content.selection.end != expectedCursor) return false
-        if (!content.textBeforeSelection.endsWith(expectedTail)) return false
+        if (!expectedTail.endsWith(content.textBeforeSelection.takeLast(expectedTail.length))) return false
         if (cursorPositionFromEditor() != expectedCursor) return false
         if (ic.getTextBeforeCursor(expectedTail.length, 0)?.toString() != expectedTail) return false
         if (ic.getTextAfterCursor(512, 0)?.toString() != expectedAfter) return false
@@ -461,27 +466,13 @@ abstract class AbstractEditorInstance(context: Context) {
                 selectedText = "",
             )
         }
-        ic.beginBatchEdit()
-        try {
-            if (!ic.finishComposingText() || !ic.deleteSurroundingText(expectedTail.length, 0)) {
-                Log.w("SentenceCorrection", "Editor refused to replace text")
-                return false
-            }
-            if (replacement.isNotEmpty() && !ic.commitText(replacement, 1)) {
-                if (!ic.commitText(expectedTail, 1)) {
-                    Log.e("SentenceCorrection", "Editor refused correction and restoration")
-                } else {
-                    Log.w("SentenceCorrection", "Editor refused correction; original text restored")
-                }
-                return false
-            }
+        if (commitVerifiedSentenceEdit(ic, expectedTail, replacement, expectedCursor, expectedAfter)) {
             runBlocking { expectedContentQueue.push(newContent) }
             ic.setComposingRegion(newContent.composing)
             _lastCommitPosition.handleCommit(newContent.selection)
             return true
-        } finally {
-            ic.endBatchEdit()
         }
+        return false
     }
 
     private fun commitTextInternal(text: String): Boolean {

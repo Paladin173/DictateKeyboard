@@ -12,8 +12,26 @@ package dev.patrickgold.florisboard.ime.nlp.correction
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class MindTypeSentenceCorrectorTest {
+    @Test fun `accepts supported short edits but not arbitrary function word substitutions`() {
+        for ((source, target) in listOf("ti" to "to", "di" to "do", "ad" to "as", "go" to "goes", "has" to "have")) {
+            assertTrue(isPlausibleTaggerReplacement(source, target))
+        }
+        for ((source, target) in listOf("on" to "in", "or" to "of", "no" to "do", "id" to "I'll")) {
+            assertFalse(isPlausibleTaggerReplacement(source, target))
+        }
+    }
+
+    @Test fun `lower confidence threshold remains restricted to supported directed pairs`() {
+        assertTrue(3.29f > taggerLabelMargin("ad", "REPLACE_as"))
+        assertTrue(3.32f > taggerLabelMargin("its", "REPLACE_it's"))
+        assertFalse(3.32f > taggerLabelMargin("were", "REPLACE_we're"))
+        assertFalse(3.32f > taggerLabelMargin("well", "REPLACE_we'll"))
+    }
+
     @Test
     fun `deleting a word preserves one separator`() {
         val output = StringBuilder()

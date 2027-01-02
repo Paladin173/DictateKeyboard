@@ -1451,6 +1451,9 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         resolvedDictLang.clear()
         maybeDownloadDict(subtype)
         wordDataFor(subtype)
+        lowerIndexFor(subtype)
+        val ranked = rankedWordsFor(subtype)
+        prefixOrderFor(subtype, ranked, rankedFoldKeysFor(subtype, ranked))
         // Housekeeping for the learned vocabulary (issue #318) rides along here: it is the one moment per
         // language change that is already off the typing path and already expected to touch storage.
         if (prefs.wordLearningIsOn) {
@@ -1822,10 +1825,15 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
 
             // What may be swapped in silently. Only a single unambiguous reading, and only when the corpus
             // is lopsided enough to say the apostrophe-less spelling was a slip rather than a word
-            // ([ElisionEvidence.DOMINANCE]). Every other language stays tap-only, because "ill", "well" and
-            // "its" are exactly as common as the contractions they would be rewritten into.
+            // ([ElisionEvidence.DOMINANCE]). English also restores unambiguous negative contractions.
+            // Ambiguous words such as "ill", "well" and "its" stay tap-only.
             val autoCommitKey = forms.keys.singleOrNull()?.takeIf {
-                autoCorrectOn && index.lang == ELISION_LANG && elisionMayReplace(word, it, content, subtype, index)
+                autoCorrectOn && (
+                    index.lang == ELISION_LANG && elisionMayReplace(word, it, content, subtype, index) ||
+                        index.lang == "en" && mayAutoRestoreEnglishContraction(
+                            word, forms.getValue(it).second, isUsersOwnSpelling(word, subtype),
+                        )
+                    )
             }
             if (rebuilt || autoCommitKey != null) {
                 // Keep the typed spelling tappable and left-most, so an elision can be refused before it is
@@ -2160,6 +2168,27 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         // that carries a digit.
         if (mayCorrect) {
             currentCoroutineContext().ensureActive()
+            if (index.lang == "en" && out.values.all { it.text.toString().equals(word, ignoreCase = true) }) {
+                neighboringCompoundCorrection(
+                    word = word.lowercase(),
+                    alphabet = index.alphabet,
+                    isCommonWord = { (index.freq[it] ?: 0) >= AUTOCORRECT_MIN_FREQ },
+                    squaredKeyDistance = KeyProximityInfo::normSqDistance,
+                )?.let { correction ->
+                    val typed = word.lowercase()
+                    val changed = typed.indices.single { typed[it] != correction[it] }
+                    val cost = KeyProximityInfo.normSqDistance(typed[changed], correction[changed])
+                    out.putIfAbsent(word.lowercase(), WordSuggestionCandidate(
+                        text = word, confidence = 1.0, isEligibleForAutoCommit = false, sourceProvider = this,
+                    ))
+                    out.putIfAbsent(correction, WordSuggestionCandidate(
+                        text = cased(correction), confidence = AUTOCORRECT_MIN_FREQ / 255.0,
+                        isEligibleForAutoCommit = autoCorrectOn && cost != null &&
+                            AutoCommitGate.allows(cost, word.length, prefs.correction.autoCorrectStrength.get()),
+                        sourceProvider = this,
+                    ))
+                }
+            }
             val hadCandidatesBefore = out.isNotEmpty() // German restoration and/or prefix completions
             val prevWord = previousWordOf(content, index)
             val bigrams = if (prevWord != null) bigramsFor(subtype) else NgramIndex.EMPTY

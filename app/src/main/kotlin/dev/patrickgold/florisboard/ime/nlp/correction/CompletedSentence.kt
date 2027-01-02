@@ -20,8 +20,10 @@ internal fun textAppendedToSnapshot(snapshot: String, current: String, wholeFiel
     val start = current.lastIndexOf(snapshot)
     if (start < 0 || (wholeField && start != 0)) return null
     val suffix = current.substring(start + snapshot.length)
-    // A non-space immediately after a period may extend a URL or abbreviation, not a new sentence.
-    return suffix.takeIf { it.isEmpty() || (it.startsWith(' ') && '\n' !in it && '\r' !in it) }
+    // The snapshot may already include the space separating the next word.
+    return suffix.takeIf {
+        it.isEmpty() || ((snapshot.endsWith(' ') || it.startsWith(' ')) && '\n' !in it && '\r' !in it)
+    }
 }
 
 /**

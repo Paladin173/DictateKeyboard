@@ -38,15 +38,20 @@ internal object MindTypeSentenceCorrector {
     private var tagger: MindTypeTagger? = null
     private val lock = Any()
 
-    fun correct(context: Context, sentence: String, personalWords: Set<String>): String? {
-        if (sentence.isBlank()) return sentence
-        val active = tagger ?: synchronized(lock) {
+    private fun active(context: Context): MindTypeTagger? =
+        tagger ?: synchronized(lock) {
             tagger ?: runCatching {
                 MindTypeTagger.load(MindTypeModelManager.modelDir(context.applicationContext))
             }.onFailure {
                 Log.w(TAG, "Local sentence correction is unavailable", it)
             }.getOrNull()?.also { tagger = it }
-        } ?: return null
+        }
+
+    fun prepare(context: Context): Boolean = active(context) != null
+
+    fun correct(context: Context, sentence: String, personalWords: Set<String>): String? {
+        if (sentence.isBlank()) return sentence
+        val active = active(context) ?: return null
         return synchronized(active) { active.correct(sentence, personalWords) }
     }
 
@@ -100,7 +105,8 @@ private class MindTypeTagger(
                 words.indices.map { index ->
                     val offset = starts[index] * NUM_LABELS
                     var bestIndex = 0
-                    var bestValue = output.get(offset) + KEEP_BIAS
+                    val keepValue = output.get(offset)
+                    var bestValue = keepValue
                     for (labelIndex in 1 until NUM_LABELS) {
                         val value = output.get(offset + labelIndex)
                         if (value > bestValue) {
@@ -108,7 +114,8 @@ private class MindTypeTagger(
                             bestValue = value
                         }
                     }
-                    labels[bestIndex]
+                    val label = labels[bestIndex]
+                    if (bestValue - keepValue > taggerLabelMargin(modelWords[index], label)) label else "KEEP"
                 }
             }
         } finally {
@@ -194,12 +201,7 @@ private class MindTypeTagger(
     }
 
     private fun isPlausibleReplacement(source: String, target: String): Boolean {
-        val from = source.lowercase().replace('’', '\'')
-        val to = target.lowercase().replace('’', '\'')
-        if (from == to) return true
-        if ("$from→$to" in plausiblePairs || "$from→$to" in CONFUSION_PAIRS) return true
-        if (!LATIN_WORD.matches(target)) return false
-        return minOf(from.length, to.length) >= 4 && editDistanceAtMostTwo(from, to)
+        return isPlausibleTaggerReplacement(source, target, plausiblePairs)
     }
 
     companion object {
@@ -397,4 +399,30 @@ private val CONFUSION_PAIRS = setOf(
     "its→it's", "it's→its", "their→there", "there→their", "they're→their", "their→they're",
     "your→you're", "you're→your", "were→we're", "we're→were", "to→too", "too→to",
     "then→than", "than→then", "id→if", "id→i'd", "dont→don't", "cant→can't",
+    "ti→to", "di→do", "ad→as", "go→goes", "goes→go", "has→have", "have→has",
+    "do→does", "does→do", "dont→doesn't", "don't→doesn't", "doesnt→don't", "doesn't→don't",
 )
+
+private val LOWER_MARGIN_PAIRS = setOf(
+    "ad→as", "its→it's", "dont→doesn't", "don't→doesn't",
+)
+
+internal fun taggerLabelMargin(source: String, label: String): Float {
+    if (!label.startsWith("REPLACE_")) return KEEP_BIAS
+    val pair = source.lowercase().replace('’', '\'') + "→" +
+        label.removePrefix("REPLACE_").lowercase().replace('’', '\'')
+    return if (pair in LOWER_MARGIN_PAIRS) 3.0f else KEEP_BIAS
+}
+
+internal fun isPlausibleTaggerReplacement(
+    source: String,
+    target: String,
+    plausiblePairs: Set<String> = emptySet(),
+): Boolean {
+    val from = source.lowercase().replace('’', '\'')
+    val to = target.lowercase().replace('’', '\'')
+    if (from == to) return true
+    if ("$from→$to" in plausiblePairs || "$from→$to" in CONFUSION_PAIRS) return true
+    if (!LATIN_WORD.matches(target)) return false
+    return minOf(from.length, to.length) >= 4 && editDistanceAtMostTwo(from, to)
+}
